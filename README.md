@@ -87,6 +87,8 @@ Output image: `out/target/product/beryl/vendor_boot.img` (must stay ≤ 64 MiB).
 
 ---
 
+⚠️IF YOU CANNOT BUILD USE THE PROVIDED .img or .zip FILE.
+
 ## Flashing
 
 > Always keep a verified stock firmware backup (`vendor_boot`, `vbmeta`, `boot`, `init_boot`) before flashing.
@@ -94,14 +96,12 @@ Output image: `out/target/product/beryl/vendor_boot.img` (must stay ≤ 64 MiB).
 ### From Fastboot (first-time installation)
 ```bash
 adb reboot bootloader
-# Recommended if flashing over stock vbmeta to avoid bootloops:
-fastboot --disable-verity --disable-verification flash vbmeta vbmeta.img
-fastboot flash vendor_boot TWRP-3.7.1_14-UNOFFICIAL-beryl-YYYYMMDD.img
+fastboot flash vendor_boot TWRP-3.7.1_14-UNOFFICIAL-beryl.img
 fastboot reboot recovery
-```
+Then follow instructions written in Post-Setup.md
 
 ### From an Existing Custom Recovery
-Flash `TWRP-3.7.1_14-UNOFFICIAL-beryl-YYYYMMDD.zip` directly (flashes `vendor_boot` on both slots).
+Flash `TWRP-3.7.1_14-UNOFFICIAL-beryl.zip` directly (flashes `vendor_boot` on both slots).
 
 ---
 
