@@ -147,7 +147,7 @@ ui_print() {
 }
 
 ui_print "==============================================="
-ui_print "         Team Win Recovery Project (TWRP)      "
+ui_print "      TWRP [INITIAL BUILD-READY TO TEST] 14.1  "
 ui_print "       [UNOFFICIAL] vendor_boot Installer      "
 ui_print "==============================================="
 

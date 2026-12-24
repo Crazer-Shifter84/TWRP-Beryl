@@ -1,4 +1,4 @@
-name: TWRP Build (beryl)
+name: TWRP [INITIAL BUILD-READY TO TEST] 14.1
 
 on:
   workflow_dispatch:
@@ -274,7 +274,7 @@ jobs:
           {
             if [ -n "$RELEASE_NOTE" ]; then printf '%s\n\n' "$RELEASE_NOTE"; fi
             cat <<EOF
-          ## TWRP ${full_ver} for Redmi Note 14 5G / POCO M7 Pro 5G (${DEVICE_NAME})
+          ## TWRP [INITIAL BUILD-READY TO TEST] 14.1 for Redmi Note 14 5G / POCO M7 Pro 5G (${DEVICE_NAME})
 
           > **Warning:** Built against **HyperOS 3 (Android 16 / OS3.0.302.0.WOQMIXM)** stock prebuilts. Do **NOT** flash on HyperOS 1 or HyperOS 2.
 
@@ -301,7 +301,7 @@ jobs:
 
           {
             echo "RELEASE_TAG=$tag"
-            echo "RELEASE_TITLE=TWRP ${full_ver} | ${DEVICE_NAME} | ${built_at}"
+            echo "RELEASE_TITLE=TWRP [INITIAL BUILD-READY TO TEST] 14.1 | ${DEVICE_NAME} | ${built_at}"
           } >> "$GITHUB_ENV"
           cat "$RUNNER_TEMP/notes.md" >> "$GITHUB_STEP_SUMMARY"
 

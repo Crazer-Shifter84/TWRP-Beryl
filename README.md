@@ -1,7 +1,7 @@
-# TWRP Recovery [UNOFFICIAL] for Xiaomi Redmi Note 14 5G / POCO M7 Pro 5G (`beryl`)
+# TWRP [INITIAL BUILD-READY TO TEST] 14.1 for Xiaomi Redmi Note 14 5G / POCO M7 Pro 5G (`beryl`)
 
 ![Recovery](https://img.shields.io/badge/Recovery-TWRP_3.7.1__14-blue?style=for-the-badge)
-![Build](https://img.shields.io/badge/Build-UNOFFICIAL-orange?style=for-the-badge)
+![Build](https://img.shields.io/badge/Build-INITIAL_BUILD--READY_TO_TEST-orange?style=for-the-badge)
 ![Device](https://img.shields.io/badge/Device-Redmi_Note_14_5G_(beryl)-green?style=for-the-badge)
 
 > **Compatibility warning:** Prebuilts (`kernel`, `dtb.img`, `vendor_boot.img`, and `vendor_ramdisk/`) are sourced from **HyperOS 3 (Android 16 — `OS3.0.302.0.WOQMIXM`)** via [IQ-HARRY7/device_xiaomi_beryl_recovery](https://github.com/IQ-HARRY7/device_xiaomi_beryl_recovery) (`fox_14.1`). Do **NOT** flash builds from this tree on HyperOS 1 or HyperOS 2.
@@ -59,7 +59,7 @@ This pure TWRP 14.1 port keeps the exact working ramdisk, TEE/KeyMint/Gatekeeper
 
 ### Option 1: GitHub Actions (Recommended)
 1. Push this branch to GitHub.
-2. Open the **Actions** tab → **TWRP Build (beryl)** → **Run workflow**.
+2. Open the **Actions** tab → **TWRP [INITIAL BUILD-READY TO TEST] 14.1** → **Run workflow**.
 3. Defaults (`twrp-14.1`, `eng`) produce:
    - `TWRP-3.7.1_14-UNOFFICIAL-beryl-YYYYMMDD.img` (`vendor_boot.img`)
    - `TWRP-3.7.1_14-UNOFFICIAL-beryl-YYYYMMDD.zip` (flashable installer + fastboot helper scripts)
