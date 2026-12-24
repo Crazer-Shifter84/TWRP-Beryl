@@ -1,79 +1,117 @@
-TWRP Recovery for Xiaomi Redmi Note 14 5G (beryl)
+# TWRP Recovery [UNOFFICIAL] for Xiaomi Redmi Note 14 5G / POCO M7 Pro 5G (`beryl`)
 
-"TWRP" (https://img.shields.io/badge/Recovery-TWRP-blue?style=for-the-badge)
-"Device" (https://img.shields.io/badge/Device-Redmi_Note_14_5G-orange?style=for-the-badge)
-"Codename" (https://img.shields.io/badge/Codename-beryl-green?style=for-the-badge)
+![Recovery](https://img.shields.io/badge/Recovery-TWRP_3.7.1__14-blue?style=for-the-badge)
+![Build](https://img.shields.io/badge/Build-UNOFFICIAL-orange?style=for-the-badge)
+![Device](https://img.shields.io/badge/Device-Redmi_Note_14_5G_(beryl)-green?style=for-the-badge)
 
-About
-
-This repository contains the device tree for building Team Win Recovery Project (TWRP) for the Xiaomi Redmi Note 14 5G.
-
-Specification| Details
-Device| Redmi Note 14 5G
-Codename| beryl
-Manufacturer| Xiaomi
-SoC| MediaTek Dimensity 7025-Ultra
-Architecture| ARM64
-Android Base| To be determined
-Recovery| TWRP
-
-Features
-
-- Touchscreen support
-- ADB support
-- MTP support
-- Partition management
-- Backup and restore
-- Flash ZIP packages
-- File manager
-- Log access
-
-Feature availability depends on the actual device-tree implementation and testing.
-
-Repository Structure
-
-device/xiaomi/beryl/
-├── Android.bp
-├── Android.mk
-├── AndroidProducts.mk
-├── BoardConfig.mk
-├── device.mk
-├── recovery/
-├── root/
-└── README.md
-
-Build Information
-
-The device tree is intended for building a TWRP recovery image.
-
-Build configuration and dependencies must match the device's partition layout, kernel, Android version and recovery implementation.
-
-Device Compatibility
-
-- Xiaomi Redmi Note 14 5G
-- Device codename: beryl
-
-Compatibility with other devices is not guaranteed.
-
-Disclaimer
-
-- This project is provided for development and educational purposes.
-- The recovery may contain bugs or unsupported features.
-- Do not flash untested builds on your primary device.
-- The developer is not responsible for device damage, data loss or other issues.
-- Always maintain a verified stock firmware backup.
-
-Credits
-
-- Team Win Recovery Project (TWRP)
-- Android Open Source Project (AOSP)
-- Device-tree contributors
-- Open-source Android development community
-
-License
-
-This project follows the licenses of its respective source components. Refer to individual files for licensing information.
+> **Compatibility warning:** Prebuilts (`kernel`, `dtb.img`, `vendor_boot.img`, and `vendor_ramdisk/`) are sourced from **HyperOS 3 (Android 16 — `OS3.0.302.0.WOQMIXM`)** via [IQ-HARRY7/device_xiaomi_beryl_recovery](https://github.com/IQ-HARRY7/device_xiaomi_beryl_recovery) (`fox_14.1`). Do **NOT** flash builds from this tree on HyperOS 1 or HyperOS 2.
 
 ---
 
-Maintained for Xiaomi Redmi Note 14 5G (beryl).
+## Device Specifications
+
+| Feature | Specification |
+| --- | --- |
+| Device | Redmi Note 14 5G / POCO M7 Pro 5G (`beryl` / `citrine`) |
+| SoC | MediaTek Dimensity 7025-Ultra (`mt6855`) |
+| Architecture | ARM64 (`arm64-v8a` / `armeabi-v7a`) |
+| Display | 6.67" AMOLED, 1080 × 2400, 120 Hz |
+| Shipped Android | Android 14 (API 34) |
+| Target Firmware | HyperOS 3 / Android 16 (`OS3.0.302.0.WOQMIXM`, API 36) |
+| Recovery Layout | Header v4 `vendor_boot` (64 MiB), Virtual A/B, Dynamic Partitions |
+
+---
+
+## Upstream Base & Key Decisions
+
+This tree is ported cleanly to **pure TWRP (`twrp-14.1`)** from [`IQ-HARRY7/device_xiaomi_beryl_recovery`](https://github.com/IQ-HARRY7/device_xiaomi_beryl_recovery) branch `fox_14.1` (which merges the working XDA release branch `test` at commit `5ff4a06`).
+
+**Why `fox_14.1` instead of IQ_HARRY_07's other repos?**
+- `android_device_xiaomi_beryl_AERA` (`aera-16.0`): experimental AERA port with decryption disabled (`AERA_INCLUDE_CRYPTO := false`) and `custom_bootimg.mk` commented out.
+- `device_xiaomi_beryl_recovery` (`PBRP` / `TEST`): debug branches with crypto disabled (`TEST` also contains dumped ramdisk binaries).
+- `android_device_xiaomi_beryl_recovery` / `_beryl_2` / `_beryl`: older predecessors lacking later MTP, flashlight, VINTF, and Header v4 repacking fixes.
+
+**Changes made for clean `[UNOFFICIAL]` TWRP 14.1:**
+- Removed OrangeFox/PBRP-only files (`fox_beryl.mk`, `pb_beryl.mk`, `vendorsetup.sh`, and OrangeFox/PBRP workflows).
+- Removed OrangeFox/PBRP variables and `orangefox_soong.mk` include from [`BoardConfig.mk`](BoardConfig.mk); set clean `TW_DEVICE_VERSION := UNOFFICIAL-beryl` and `TARGET_OTA_ASSERT_DEVICE := beryl,citrine`.
+- Fixed `BOARD_DTB_OFFSET` (`0x41ef8000` → `0x47c80000`) to match the actual stock `prebuilt/vendor_boot.img` Header v4 metadata.
+- Cleaned duplicate `BOARD_USERDATAIMAGE_FILE_SYSTEM_TYPE` (kept `f2fs`) and duplicate `TARGET_RECOVERY_PIXEL_FORMAT` (kept `RGBX_8888`, fixing blue/red channel swap).
+- Set `DEVICE_PATH := $(LOCAL_PATH)` in [`device.mk`](device.mk) (backported from IQ_HARRY_07's AERA fix) so `PRODUCT_SOONG_NAMESPACES` resolves reliably.
+- Updated [`custom_bootimg.mk`](custom_bootimg.mk) to prefer native 64-bit `external/magisk-prebuilt/prebuilt/magiskboot_x86_64`, validate the unpacked recovery ramdisk entry loudly, keep the `bootconfig` SELinux permissive patch, and re-sign with `avbtool` under the 64 MiB limit.
+- Fixed `/sspm_2` display label typo (`sspm_1` → `sspm_2`) in [`recovery/root/system/etc/twrp.flags`](recovery/root/system/etc/twrp.flags).
+- Removed duplicate `/data` line in [`recovery/root/system/etc/recovery.fstab`](recovery/root/system/etc/recovery.fstab).
+- Removed duplicate `vendor.keymint-mitee` init rc lacking `seclabel` under `recovery/root/system/etc/init/` (keeping the properly labeled `vendor/etc/init/` definition imported by `init.recovery.mt6855.rc`).
+- Added TWRP flashable ZIP packager ([`scripts/build_flashable_zip.sh`](scripts/build_flashable_zip.sh)) and GitHub Actions workflow ([`.github/workflows/TWRP-Build.yml`](.github/workflows/TWRP-Build.yml)).
+
+---
+
+## Status
+
+Upstream `fox_14.1` (HyperOS 3) reports working touchscreen, display, USB/ADB/MTP, FastbootD, internal storage, microSD, FBE decryption, backup/restore, ZIP flashing, partition mounting, reboot options, and vibration, with SELinux running **Permissive**.
+
+This pure TWRP 14.1 port keeps the exact working ramdisk, TEE/KeyMint/Gatekeeper/bootctrl blobs, sepolicy, and `vendor_boot` repacking strategy, and should be hardware-tested before daily use.
+
+> **Optional UI tuning:** On the 1080×2400 AMOLED panel, if the status bar overlaps the camera cutout, you can adjust `TW_Y_OFFSET` / `TW_H_OFFSET` in `BoardConfig.mk` after first-boot verification.
+
+---
+
+## Building
+
+### Option 1: GitHub Actions (Recommended)
+1. Push this branch to GitHub.
+2. Open the **Actions** tab → **TWRP Build (beryl)** → **Run workflow**.
+3. Defaults (`twrp-14.1`, `eng`) produce:
+   - `TWRP-3.7.1_14-UNOFFICIAL-beryl-YYYYMMDD.img` (`vendor_boot.img`)
+   - `TWRP-3.7.1_14-UNOFFICIAL-beryl-YYYYMMDD.zip` (flashable installer + fastboot helper scripts)
+   - `ramdisk-recovery.cpio`
+   - SHA-256 checksums and Header v4 verification in the job summary.
+
+### Option 2: Local Build
+```bash
+repo init --depth=1 -u https://github.com/minimal-manifest-twrp/platform_manifest_twrp_aosp.git -b twrp-14.1
+repo sync -c --force-sync --no-clone-bundle --no-tags -j$(nproc)
+
+# Restore external/guava if stripped by remove-minimal.xml
+sed -i '/guava/d;/gflags/d' .repo/manifests/remove-minimal.xml
+repo sync -c --force-sync --no-clone-bundle --no-tags -j$(nproc) external/guava external/gflags
+
+git clone -b twrp-14.1 https://github.com/Crazer-Shifter84/TWRP-Beryl.git device/xiaomi/beryl
+
+export ALLOW_MISSING_DEPENDENCIES=true
+source build/envsetup.sh
+lunch twrp_beryl-eng
+mka adbd vendorbootimage
+```
+
+Output image: `out/target/product/beryl/vendor_boot.img` (must stay ≤ 64 MiB).
+
+---
+
+## Flashing
+
+> Always keep a verified stock firmware backup (`vendor_boot`, `vbmeta`, `boot`, `init_boot`) before flashing.
+
+### From Fastboot (first-time installation)
+```bash
+adb reboot bootloader
+# Recommended if flashing over stock vbmeta to avoid bootloops:
+fastboot --disable-verity --disable-verification flash vbmeta vbmeta.img
+fastboot flash vendor_boot TWRP-3.7.1_14-UNOFFICIAL-beryl-YYYYMMDD.img
+fastboot reboot recovery
+```
+
+### From an Existing Custom Recovery
+Flash `TWRP-3.7.1_14-UNOFFICIAL-beryl-YYYYMMDD.zip` directly (flashes `vendor_boot` on both slots).
+
+---
+
+## Disclaimer
+
+This project is provided for development and educational purposes without warranty. Always maintain verified stock backups before flashing untested builds.
+
+## Credits
+
+- **Team Win Recovery Project (TWRP)** — recovery source & minimal manifest
+- **IQ_HARRY_07 (`IQ-HARRY7`)** — primary `fox_14.1` & `aera-16.0` beryl recovery device trees
+- **aditya-dumps** — upstream `device_xiaomi_beryl_recovery`
+- **Khargosxh18, DarthJabba9, Azzychy, Specko, Eyad, !Cloud, KoaaN, Sharp shooter, egaschnsk, Aditya Prasad, Sairaj**, and all beryl testers
