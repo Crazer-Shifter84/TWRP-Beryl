@@ -20,3 +20,4 @@ If TWRP does not list `vendor_boot` under **Install Image** (or **Flash Current 
 ```bash
 fastboot flash vendor_boot_a twrp.img
 fastboot flash vendor_boot_b twrp.img
+```
