@@ -188,6 +188,12 @@ jobs:
           mkdir -p "$(dirname "$SRC_DIR/$DEVICE_PATH")"
           cp -a "$GITHUB_WORKSPACE/dt" "$SRC_DIR/$DEVICE_PATH"
 
+          # Fix upstream TeamWin/android_vendor_twrp kernel.mk:594 ("commands commence before first target")
+          # when NEEDS_KERNEL_COPY=true, TW_LOAD_VENDOR_MODULES is set, and TARGET_PREBUILT_KERNEL is defined.
+          if [ -f "$SRC_DIR/vendor/twrp/build/tasks/kernel.mk" ]; then
+            sed -i 's/^\t\$(call twrp-depmod)/$(call twrp-depmod)/' "$SRC_DIR/vendor/twrp/build/tasks/kernel.mk"
+          fi
+
           # Ensure 64-bit magiskboot in external/magisk-prebuilt is executable
           for mb in \
             "$SRC_DIR/external/magisk-prebuilt/prebuilt/magiskboot_x86_64" \
