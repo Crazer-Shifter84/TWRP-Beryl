@@ -98,16 +98,22 @@ Output image: `out/target/product/beryl/vendor_boot.img` (must stay ≤ 64 MiB).
 adb reboot bootloader
 fastboot flash vendor_boot TWRP-3.7.1_14-UNOFFICIAL-beryl.img
 fastboot reboot recovery
-Then follow instructions written in Post-Setup.md
+```
+
+Then follow the instructions written in [Post-Setup.md](Post-Setup.md).
 
 ---
 
 ### From an Existing Custom Recovery
 Flash `TWRP-3.7.1_14-UNOFFICIAL-beryl.zip` directly (flashes `vendor_boot` on both slots).
 
+---
+
 ## Disclaimer
 
 This project is provided for development and educational purposes without warranty. Always maintain verified stock backups before flashing untested builds.
+
+---
 
 ## Credits
 
