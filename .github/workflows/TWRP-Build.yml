@@ -188,10 +188,35 @@ jobs:
           mkdir -p "$(dirname "$SRC_DIR/$DEVICE_PATH")"
           cp -a "$GITHUB_WORKSPACE/dt" "$SRC_DIR/$DEVICE_PATH"
 
-          # Fix upstream TeamWin/android_vendor_twrp kernel.mk:594 ("commands commence before first target")
+          # Fix upstream TeamWin/android_vendor_twrp kernel.mk:594 ("commands commence before first target" / "missing separator")
           # when NEEDS_KERNEL_COPY=true, TW_LOAD_VENDOR_MODULES is set, and TARGET_PREBUILT_KERNEL is defined.
           if [ -f "$SRC_DIR/vendor/twrp/build/tasks/kernel.mk" ]; then
-            sed -i 's/^\t\$(call twrp-depmod)/$(call twrp-depmod)/' "$SRC_DIR/vendor/twrp/build/tasks/kernel.mk"
+            python3 - "$SRC_DIR/vendor/twrp/build/tasks/kernel.mk" <<'PY'
+          import pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          txt = p.read_text()
+          old = """ifeq ($(NEEDS_KERNEL_COPY),true)
+          ifneq ($(TW_LOAD_VENDOR_MODULES),)
+          ifdef TARGET_PREBUILT_KERNEL
+          \t$(call twrp-depmod)
+          endif
+          endif
+          $(INSTALLED_KERNEL_TARGET): $(KERNEL_BIN)
+          \t$(transform-prebuilt-to-target)
+          endif"""
+          new = """ifeq ($(NEEDS_KERNEL_COPY),true)
+          $(INSTALLED_KERNEL_TARGET): $(KERNEL_BIN)
+          \t$(transform-prebuilt-to-target)
+          ifneq ($(TW_LOAD_VENDOR_MODULES),)
+          ifdef TARGET_PREBUILT_KERNEL
+          \t$(call twrp-depmod)
+          endif
+          endif
+          endif"""
+          assert old in txt, "Expected kernel.mk block not found"
+          p.write_text(txt.replace(old, new, 1))
+          print("Patched vendor/twrp/build/tasks/kernel.mk successfully")
+          PY
           fi
 
           # Ensure 64-bit magiskboot in external/magisk-prebuilt is executable
