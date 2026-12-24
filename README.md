@@ -78,4 +78,4 @@ This project follows the licenses of its respective source components. Refer to 
 
 Maintained for Xiaomi Redmi Note 14 5G (beryl).
 
-⚠️READ Setup.md after flashing vendor_boot.img for post-setup process.
+⚠️READ Post-Setup.md after flashing vendor_boot.img for post-setup process.
