@@ -220,9 +220,9 @@ jobs:
           fi
 
           # Fix upstream TeamWin/android_bootable_recovery libtar/Android.mk referencing
-          # removed android.security.apc-ndk_platform on twrp-14.1.
+          # removed *-ndk_platform libraries (apc, keystore2, authorization, maintenance) on twrp-14.1.
           if [ -f "$SRC_DIR/bootable/recovery/libtar/Android.mk" ]; then
-            sed -i '/android\.security\.apc-ndk_platform/d' "$SRC_DIR/bootable/recovery/libtar/Android.mk"
+            sed -i '/-ndk_platform/d' "$SRC_DIR/bootable/recovery/libtar/Android.mk"
           fi
 
           # Ensure 64-bit magiskboot in external/magisk-prebuilt is executable
