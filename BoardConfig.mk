@@ -74,6 +74,13 @@ TARGET_KERNEL_HEADER_ARCH := arm64
 BOARD_KERNEL_IMAGE_NAME := kernel
 BOARD_VENDOR_CMDLINE := "bootopt=64S3,32N2,64N2 bootconfig"
 
+# Kernel - prebuilt (HyperOS 3 / OS3.0.302.0.WOQMIXM)
+TARGET_FORCE_PREBUILT_KERNEL := true
+ifeq ($(TARGET_FORCE_PREBUILT_KERNEL),true)
+TARGET_PREBUILT_KERNEL := $(DEVICE_PATH)/prebuilt/kernel
+TARGET_PREBUILT_DTB := $(DEVICE_PATH)/prebuilt/dtb.img
+endif
+
 # Header v4 mkbootimg args
 BOARD_MKBOOTIMG_ARGS += --header_version $(BOARD_BOOT_HEADER_VERSION)
 BOARD_MKBOOTIMG_ARGS += --pagesize $(BOARD_PAGE_SIZE)
@@ -91,13 +98,6 @@ BOARD_RECOVERY_SELINUX_PERMISSIVE := true
 
 # Ramdisk compression
 BOARD_RAMDISK_USE_LZ4 := true
-
-# Kernel - prebuilt (HyperOS 3 / OS3.0.302.0.WOQMIXM)
-TARGET_FORCE_PREBUILT_KERNEL := true
-ifeq ($(TARGET_FORCE_PREBUILT_KERNEL),true)
-TARGET_PREBUILT_KERNEL := $(DEVICE_PATH)/prebuilt/kernel
-TARGET_PREBUILT_DTB := $(DEVICE_PATH)/prebuilt/dtb.img
-endif
 
 # Partitions
 BOARD_FLASH_BLOCK_SIZE := 262144

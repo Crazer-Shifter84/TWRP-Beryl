@@ -3,9 +3,12 @@
 # Copyright (C) 2026 Team Win Recovery Project (Unofficial)
 # SPDX-License-Identifier: Apache-2.0
 #
-# Packages a flashable TWRP installer zip for vendor_boot Header v4 devices
-# (Redmi Note 14 5G / POCO M7 Pro 5G - beryl), supporting flashing from an
-# existing custom recovery as well as fastboot / fastbootd helper scripts.
+# Generates two ZIP packages for vendor_boot Header v4 devices (beryl):
+#   1. Recovery-flashable ZIP: flashes vendor_boot.img to both A/B slots from
+#      an existing custom recovery (TWRP / OrangeFox / PBRP).
+#   2. Fastboot toolkit ZIP: includes vendor_boot.img, optional standalone
+#      recovery ramdisk cpio, and Windows/Linux/macOS fastboot & fastbootd
+#      flashing scripts (active slot, both slots, or ramdisk-only).
 #
 
 set -euo pipefail
@@ -22,121 +25,31 @@ if [ ! -f "$VENDOR_BOOT_IMG" ]; then
   exit 1
 fi
 
-ZIP_NAME="TWRP-${TWRP_VERSION}-${DEVICE_NAME}-${BUILD_DATE}.zip"
-TMP_DIR="$(mktemp -d -t twrp_zip_XXXXXX)"
+RECOVERY_ZIP_NAME="TWRP-${TWRP_VERSION}-${DEVICE_NAME}-${BUILD_DATE}.zip"
+FASTBOOT_ZIP_NAME="TWRP-${TWRP_VERSION}-${DEVICE_NAME}-fastboot-${BUILD_DATE}.zip"
+
+TMP_REC="$(mktemp -d -t twrp_rec_zip_XXXXXX)"
+TMP_FB="$(mktemp -d -t twrp_fb_zip_XXXXXX)"
 
 cleanup() {
-  rm -rf "$TMP_DIR"
+  rm -rf "$TMP_REC" "$TMP_FB"
 }
 trap cleanup EXIT
 
-echo "Packaging TWRP flashable recovery zip: ${ZIP_NAME}..."
+mkdir -p "$RELEASE_DIR"
 
-# 1. Main vendor_boot image
-cp "$VENDOR_BOOT_IMG" "$TMP_DIR/vendor_boot.img"
+# ==============================================================================
+# ZIP 1: Recovery-flashable installer ZIP (for flashing from custom recovery)
+# ==============================================================================
+echo "Packaging recovery-flashable ZIP: ${RECOVERY_ZIP_NAME}..."
+cp "$VENDOR_BOOT_IMG" "$TMP_REC/vendor_boot.img"
+mkdir -p "$TMP_REC/META-INF/com/google/android"
 
-# 2. Standalone recovery ramdisk (if available)
-if [ -f "$OUTPUT_DIR/ramdisk-recovery.cpio" ]; then
-  cp "$OUTPUT_DIR/ramdisk-recovery.cpio" "$TMP_DIR/vendor_ramdisk_recovery.cpio"
-elif [ -f "$OUTPUT_DIR/vendor_ramdisk_recovery.cpio" ]; then
-  cp "$OUTPUT_DIR/vendor_ramdisk_recovery.cpio" "$TMP_DIR/vendor_ramdisk_recovery.cpio"
-fi
-
-# 3. Helper flash scripts for fastboot / fastbootd
-cat > "$TMP_DIR/flash-whole-image.sh" << 'EOF'
-#!/bin/sh
-# TWRP (Unofficial) - vendor_boot flash script (bootloader/fastboot mode)
-set -e
-echo "Reboot your device into bootloader (fastboot) mode first."
-echo "WARNING: This build targets HyperOS 3 (Android 16) firmware only."
-echo "This will flash vendor_boot.img to /vendor_boot."
-echo "Press CTRL-C to abort or ENTER to continue..."
-read -r
-fastboot devices
-fastboot flash vendor_boot vendor_boot.img
-fastboot reboot recovery
-echo "Finished!"
-EOF
-chmod 0755 "$TMP_DIR/flash-whole-image.sh"
-
-cat > "$TMP_DIR/flash-whole-image.bat" << 'EOF'
-@echo off
-echo Reboot your device into bootloader (fastboot) mode first.
-echo WARNING: This build targets HyperOS 3 (Android 16) firmware only.
-echo This will flash vendor_boot.img to /vendor_boot.
-pause
-fastboot devices
-fastboot flash vendor_boot vendor_boot.img
-fastboot reboot recovery
-echo Finished!
-EOF
-
-cat > "$TMP_DIR/flash-ramdisk.sh" << 'EOF'
-#!/bin/sh
-# TWRP (Unofficial) - fastbootd recovery ramdisk flash script
-set -e
-if [ ! -f vendor_ramdisk_recovery.cpio ]; then
-  echo "Error: vendor_ramdisk_recovery.cpio not included in this archive."
-  exit 1
-fi
-echo "Reboot your device into fastbootd mode first (fastboot reboot fastboot)."
-echo "This will flash vendor_ramdisk_recovery.cpio to vendor_boot:recovery."
-echo "Press CTRL-C to abort or ENTER to continue..."
-read -r
-fastboot devices
-fastboot flash vendor_boot:recovery vendor_ramdisk_recovery.cpio
-fastboot reboot recovery
-echo "Finished!"
-EOF
-chmod 0755 "$TMP_DIR/flash-ramdisk.sh"
-
-cat > "$TMP_DIR/flash-ramdisk.bat" << 'EOF'
-@echo off
-if not exist vendor_ramdisk_recovery.cpio (
-  echo Error: vendor_ramdisk_recovery.cpio not included in this archive.
-  exit /b 1
-)
-echo Reboot your device into fastbootd mode first (fastboot reboot fastboot).
-echo This will flash vendor_ramdisk_recovery.cpio to vendor_boot:recovery.
-pause
-fastboot devices
-fastboot flash vendor_boot:recovery vendor_ramdisk_recovery.cpio
-fastboot reboot recovery
-echo Finished!
-EOF
-
-cat > "$TMP_DIR/INSTALL.txt" << 'EOF'
-TWRP (UNOFFICIAL) Installation Guide - Redmi Note 14 5G / POCO M7 Pro 5G (beryl)
-===============================================================================
-
-IMPORTANT: Only flash this build on HyperOS 3 (Android 16) firmware.
-Do NOT flash it on HyperOS 1 or HyperOS 2.
-
-Option 1: Flashing from an existing custom recovery
-- Boot into TWRP / OrangeFox / PBRP and flash this ZIP directly.
-
-Option 2: Flashing full vendor_boot via fastboot (Bootloader mode)
-- Reboot to fastboot: adb reboot bootloader
-- (Recommended on stock vbmeta)
-  fastboot --disable-verity --disable-verification flash vbmeta vbmeta.img
-- Flash image:
-  fastboot flash vendor_boot vendor_boot.img
-  (or run ./flash-whole-image.sh on Linux/macOS or flash-whole-image.bat on Windows)
-- Reboot to recovery: fastboot reboot recovery
-
-Option 3: Flashing recovery ramdisk only via fastbootd
-- Reboot to fastbootd: fastboot reboot fastboot
-- Run ./flash-ramdisk.sh (Linux/macOS) or flash-ramdisk.bat (Windows)
-EOF
-
-# 4. META-INF updater structure
-mkdir -p "$TMP_DIR/META-INF/com/google/android"
-
-cat > "$TMP_DIR/META-INF/com/google/android/updater-script" << 'EOF'
+cat > "$TMP_REC/META-INF/com/google/android/updater-script" << 'EOF'
 # TWRP dummy updater-script
 EOF
 
-cat > "$TMP_DIR/META-INF/com/google/android/update-binary" << 'EOF'
+cat > "$TMP_REC/META-INF/com/google/android/update-binary" << 'EOF'
 #!/sbin/sh
 # TWRP (Unofficial) - vendor_boot recovery installer for beryl
 OUTFD=/proc/self/fd/$2
@@ -151,7 +64,7 @@ ui_print "      TWRP [INITIAL BUILD-READY TO TEST] 14.1  "
 ui_print "       [UNOFFICIAL] vendor_boot Installer      "
 ui_print "==============================================="
 
-# Determine slot
+# Determine active A/B slot
 SLOT="$(getprop ro.boot.slot_suffix)"
 if [ -z "$SLOT" ]; then
   BOOT_SLOT="$(getprop ro.boot.slot)"
@@ -218,17 +131,144 @@ fi
 
 rm -rf "$TMP_EXTRACT"
 
-ui_print "- Installation complete!"
+ui_print "- Installation complete (both slots updated)!"
 ui_print "- Reboot to Recovery when ready."
 ui_print "==============================================="
 exit 0
 EOF
-chmod 0755 "$TMP_DIR/META-INF/com/google/android/update-binary"
+chmod 0755 "$TMP_REC/META-INF/com/google/android/update-binary"
 
-mkdir -p "$RELEASE_DIR"
-(
-  cd "$TMP_DIR"
-  zip -r "$RELEASE_DIR/$ZIP_NAME" .
+(cd "$TMP_REC" && zip -r "$RELEASE_DIR/$RECOVERY_ZIP_NAME" .)
+
+# ==============================================================================
+# ZIP 2: Fastboot & FastbootD toolkit ZIP (for flashing from a PC)
+# ==============================================================================
+echo "Packaging fastboot toolkit ZIP: ${FASTBOOT_ZIP_NAME}..."
+cp "$VENDOR_BOOT_IMG" "$TMP_FB/vendor_boot.img"
+
+if [ -f "$OUTPUT_DIR/ramdisk-recovery.cpio" ]; then
+  cp "$OUTPUT_DIR/ramdisk-recovery.cpio" "$TMP_FB/vendor_ramdisk_recovery.cpio"
+elif [ -f "$OUTPUT_DIR/vendor_ramdisk_recovery.cpio" ]; then
+  cp "$OUTPUT_DIR/vendor_ramdisk_recovery.cpio" "$TMP_FB/vendor_ramdisk_recovery.cpio"
+fi
+
+cat > "$TMP_FB/flash-whole-image.sh" << 'EOF'
+#!/bin/sh
+set -e
+echo "WARNING: HyperOS 3 (Android 16) firmware ONLY. Do NOT flash on HyperOS 1/2."
+echo "Reboot your device to bootloader (fastboot) mode first."
+echo "This flashes vendor_boot.img to the active vendor_boot slot."
+echo "Press CTRL-C to abort or ENTER to continue..."
+read -r
+fastboot devices
+fastboot flash vendor_boot vendor_boot.img
+fastboot reboot recovery
+echo "Finished!"
+EOF
+chmod 0755 "$TMP_FB/flash-whole-image.sh"
+
+cat > "$TMP_FB/flash-whole-image.bat" << 'EOF'
+@echo off
+echo WARNING: HyperOS 3 (Android 16) firmware ONLY. Do NOT flash on HyperOS 1/2.
+echo Reboot your device to bootloader (fastboot) mode first.
+echo This flashes vendor_boot.img to the active vendor_boot slot.
+pause
+fastboot devices
+fastboot flash vendor_boot vendor_boot.img
+fastboot reboot recovery
+echo Finished!
+EOF
+
+cat > "$TMP_FB/flash-both-slots.sh" << 'EOF'
+#!/bin/sh
+set -e
+echo "WARNING: HyperOS 3 (Android 16) firmware ONLY. Do NOT flash on HyperOS 1/2."
+echo "Reboot your device to bootloader (fastboot) mode first."
+echo "This flashes vendor_boot.img to BOTH vendor_boot_a and vendor_boot_b."
+echo "Press CTRL-C to abort or ENTER to continue..."
+read -r
+fastboot devices
+fastboot flash vendor_boot_a vendor_boot.img
+fastboot flash vendor_boot_b vendor_boot.img
+fastboot reboot recovery
+echo "Finished!"
+EOF
+chmod 0755 "$TMP_FB/flash-both-slots.sh"
+
+cat > "$TMP_FB/flash-both-slots.bat" << 'EOF'
+@echo off
+echo WARNING: HyperOS 3 (Android 16) firmware ONLY. Do NOT flash on HyperOS 1/2.
+echo Reboot your device to bootloader (fastboot) mode first.
+echo This flashes vendor_boot.img to BOTH vendor_boot_a and vendor_boot_b.
+pause
+fastboot devices
+fastboot flash vendor_boot_a vendor_boot.img
+fastboot flash vendor_boot_b vendor_boot.img
+fastboot reboot recovery
+echo Finished!
+EOF
+
+cat > "$TMP_FB/flash-ramdisk.sh" << 'EOF'
+#!/bin/sh
+set -e
+if [ ! -f vendor_ramdisk_recovery.cpio ]; then
+  echo "Error: vendor_ramdisk_recovery.cpio not included in this archive."
+  exit 1
+fi
+echo "Reboot your device to fastbootd mode first (fastboot reboot fastboot)."
+echo "This flashes vendor_ramdisk_recovery.cpio to vendor_boot:recovery."
+echo "Press CTRL-C to abort or ENTER to continue..."
+read -r
+fastboot devices
+fastboot flash vendor_boot:recovery vendor_ramdisk_recovery.cpio
+fastboot reboot recovery
+echo "Finished!"
+EOF
+chmod 0755 "$TMP_FB/flash-ramdisk.sh"
+
+cat > "$TMP_FB/flash-ramdisk.bat" << 'EOF'
+@echo off
+if not exist vendor_ramdisk_recovery.cpio (
+  echo Error: vendor_ramdisk_recovery.cpio not included in this archive.
+  exit /b 1
 )
+echo Reboot your device to fastbootd mode first (fastboot reboot fastboot).
+echo This flashes vendor_ramdisk_recovery.cpio to vendor_boot:recovery.
+pause
+fastboot devices
+fastboot flash vendor_boot:recovery vendor_ramdisk_recovery.cpio
+fastboot reboot recovery
+echo Finished!
+EOF
 
-echo "Successfully built: $RELEASE_DIR/$ZIP_NAME"
+cat > "$TMP_FB/INSTALL.txt" << 'EOF'
+TWRP [INITIAL BUILD-READY TO TEST] 14.1 — Fastboot Toolkit (beryl)
+==================================================================
+
+IMPORTANT: Only flash this build on HyperOS 3 (Android 16) firmware.
+Do NOT flash it on HyperOS 1 or HyperOS 2.
+
+1. Active slot only (Bootloader / Fastboot mode):
+   - adb reboot bootloader
+   - Linux/macOS: ./flash-whole-image.sh
+   - Windows:     flash-whole-image.bat
+
+2. Both A/B slots (Recommended — see Post-Setup.md):
+   - adb reboot bootloader
+   - Linux/macOS: ./flash-both-slots.sh
+   - Windows:     flash-both-slots.bat
+
+3. Recovery ramdisk only (FastbootD mode):
+   - fastboot reboot fastboot
+   - Linux/macOS: ./flash-ramdisk.sh
+   - Windows:     flash-ramdisk.bat
+
+Note: On stock vbmeta, you may also need:
+   fastboot --disable-verity --disable-verification flash vbmeta vbmeta.img
+EOF
+
+(cd "$TMP_FB" && zip -r "$RELEASE_DIR/$FASTBOOT_ZIP_NAME" .)
+
+echo "Successfully built:"
+echo "  - $RELEASE_DIR/$RECOVERY_ZIP_NAME"
+echo "  - $RELEASE_DIR/$FASTBOOT_ZIP_NAME"

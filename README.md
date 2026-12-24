@@ -37,11 +37,11 @@ This tree is ported cleanly to **pure TWRP (`twrp-14.1`)** from [`IQ-HARRY7/devi
 - Fixed `BOARD_DTB_OFFSET` (`0x41ef8000` → `0x47c80000`) to match the actual stock `prebuilt/vendor_boot.img` Header v4 metadata.
 - Cleaned duplicate `BOARD_USERDATAIMAGE_FILE_SYSTEM_TYPE` (kept `f2fs`) and duplicate `TARGET_RECOVERY_PIXEL_FORMAT` (kept `RGBX_8888`, fixing blue/red channel swap).
 - Set `DEVICE_PATH := $(LOCAL_PATH)` in [`device.mk`](device.mk) (backported from IQ_HARRY_07's AERA fix) so `PRODUCT_SOONG_NAMESPACES` resolves reliably.
-- Updated [`custom_bootimg.mk`](custom_bootimg.mk) to prefer native 64-bit `external/magisk-prebuilt/prebuilt/magiskboot_x86_64`, validate the unpacked recovery ramdisk entry loudly, keep the `bootconfig` SELinux permissive patch, and re-sign with `avbtool` under the 64 MiB limit.
+- Updated [`custom_bootimg.mk`](custom_bootimg.mk) to prefer native 64-bit `external/magisk-prebuilt/prebuilt/magiskboot_x86_64`, compress the recovery ramdisk explicitly as `lz4_legacy` (matching stock Header v4 format), validate the unpacked recovery ramdisk entry loudly, keep the `bootconfig` SELinux permissive patch, and re-sign with `avbtool` under the 64 MiB limit.
 - Fixed `/sspm_2` display label typo (`sspm_1` → `sspm_2`) in [`recovery/root/system/etc/twrp.flags`](recovery/root/system/etc/twrp.flags).
 - Removed duplicate `/data` line in [`recovery/root/system/etc/recovery.fstab`](recovery/root/system/etc/recovery.fstab).
 - Removed duplicate `vendor.keymint-mitee` init rc lacking `seclabel` under `recovery/root/system/etc/init/` (keeping the properly labeled `vendor/etc/init/` definition imported by `init.recovery.mt6855.rc`).
-- Added TWRP flashable ZIP packager ([`scripts/build_flashable_zip.sh`](scripts/build_flashable_zip.sh)) and GitHub Actions workflow ([`.github/workflows/TWRP-Build.yml`](.github/workflows/TWRP-Build.yml)).
+- Added dual-ZIP packager ([`scripts/build_flashable_zip.sh`](scripts/build_flashable_zip.sh)) and GitHub Actions workflow ([`.github/workflows/TWRP-Build.yml`](.github/workflows/TWRP-Build.yml)).
 
 ---
 
@@ -60,11 +60,11 @@ This pure TWRP 14.1 port keeps the exact working ramdisk, TEE/KeyMint/Gatekeeper
 ### Option 1: GitHub Actions (Recommended)
 1. Push this branch to GitHub.
 2. Open the **Actions** tab → **TWRP [INITIAL BUILD-READY TO TEST] 14.1** → **Run workflow**.
-3. Defaults (`twrp-14.1`, `eng`) produce:
+3. Defaults (`twrp-14.1`, `eng`) produce **1 IMG + 2 ZIPs**:
    - `TWRP-3.7.1_14-UNOFFICIAL-beryl-YYYYMMDD.img` (`vendor_boot.img`)
-   - `TWRP-3.7.1_14-UNOFFICIAL-beryl-YYYYMMDD.zip` (flashable installer + fastboot helper scripts)
-   - `ramdisk-recovery.cpio`
-   - SHA-256 checksums and Header v4 verification in the job summary.
+   - `TWRP-3.7.1_14-UNOFFICIAL-beryl-YYYYMMDD.zip` (recovery-flashable installer; flashes both A/B slots)
+   - `TWRP-3.7.1_14-UNOFFICIAL-beryl-fastboot-YYYYMMDD.zip` (PC fastboot & fastbootd toolkit with active-slot, both-slots, and ramdisk-only scripts + standalone `vendor_ramdisk_recovery.cpio`)
+   - SHA-256 checksums and strict Header v4 / `lz4_legacy` / AVB verification in the job summary.
 
 ### Option 2: Local Build
 ```bash
@@ -75,7 +75,7 @@ repo sync -c --force-sync --no-clone-bundle --no-tags -j$(nproc)
 sed -i '/guava/d;/gflags/d' .repo/manifests/remove-minimal.xml
 repo sync -c --force-sync --no-clone-bundle --no-tags -j$(nproc) external/guava external/gflags
 
-git clone -b twrp-14.1 https://github.com/Crazer-Shifter84/TWRP-Beryl.git device/xiaomi/beryl
+git clone -b TWRP-14.1 https://github.com/Crazer-Shifter84/TWRP-Beryl.git device/xiaomi/beryl
 
 export ALLOW_MISSING_DEPENDENCIES=true
 source build/envsetup.sh

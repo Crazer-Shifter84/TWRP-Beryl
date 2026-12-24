@@ -20,7 +20,7 @@ on:
           - userdebug
           - user
       LUNCH_RELEASE:
-        description: 'Lunch release config (leave empty for default twrp_beryl-<variant>)'
+        description: 'Lunch release config (leave empty for auto)'
         required: false
         type: choice
         default: ''
@@ -125,7 +125,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             bc bison build-essential cpio curl flex g++-multilib gcc-multilib git gnupg gperf \
             lib32ncurses-dev lib32z1-dev libc6-dev-i386 libelf-dev libncurses-dev libssl-dev \
-            libxml2-utils lz4 python-is-python3 python3 rsync unzip xsltproc zip zlib1g-dev
+            libxml2-utils lz4 pkg-config python-is-python3 python3 rsync unzip xsltproc zip zlib1g-dev
 
           mkdir -p "$HOME/bin"
           curl -fsSL --retry 5 --retry-all-errors \
@@ -194,29 +194,39 @@ jobs:
           set -o pipefail
           export PATH="$HOME/bin:$PATH"
           cd "$SRC_DIR"
-
-          if [ -n "$LUNCH_RELEASE" ]; then
-            combo="twrp_${DEVICE_NAME}-${LUNCH_RELEASE}-${BUILD_TYPE}"
-          else
-            combo="twrp_${DEVICE_NAME}-${BUILD_TYPE}"
-          fi
-          echo "LUNCH_COMBO=$combo" >> "$GITHUB_ENV"
           export ALLOW_MISSING_DEPENDENCIES=true
 
           set +e
           source build/envsetup.sh
-          lunch "$combo"
-          rc=$?
+          if [ -n "$LUNCH_RELEASE" ]; then
+            combo="twrp_${DEVICE_NAME}-${LUNCH_RELEASE}-${BUILD_TYPE}"
+            lunch "$combo"
+            rc=$?
+          else
+            combo="twrp_${DEVICE_NAME}-${BUILD_TYPE}"
+            lunch "$combo"
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              echo "::warning::lunch $combo failed, trying ap2a release config..."
+              combo="twrp_${DEVICE_NAME}-ap2a-${BUILD_TYPE}"
+              lunch "$combo"
+              rc=$?
+            fi
+          fi
           set -e
-          [ "$rc" -eq 0 ] || { echo "::error::lunch $combo failed"; exit 1; }
+          [ "$rc" -eq 0 ] || { echo "::error::lunch failed for $combo"; exit 1; }
+          echo "LUNCH_COMBO=$combo" >> "$GITHUB_ENV"
           echo "PRODUCT_OUT=$OUT" >> "$GITHUB_ENV"
+
+          free -h
+          df -h "$SRC_DIR"
 
           touch "$RUNNER_TEMP/build.start"
           t0=$(date +%s)
           mka adbd vendorbootimage 2>&1 | tee "$RUNNER_TEMP/build.log"
           echo "BUILD_SECONDS=$(( $(date +%s) - t0 ))" >> "$GITHUB_ENV"
 
-      - name: Package outputs and verify vendor_boot
+      - name: Package outputs (2 ZIPs + 1 IMG) and verify vendor_boot
         run: |
           set -euo pipefail
           rel="$RUNNER_TEMP/release"
@@ -231,34 +241,61 @@ jobs:
             exit 1
           fi
 
-          cp "$PRODUCT_OUT/vendor_boot.img" "$rel/$img_name"
-          cp "$PRODUCT_OUT/vendor_boot.img" "$rel/vendor_boot.img"
-          if [ -f "$PRODUCT_OUT/ramdisk-recovery.cpio" ]; then
-            cp "$PRODUCT_OUT/ramdisk-recovery.cpio" "$rel/ramdisk-recovery.cpio"
-          fi
-
-          chmod +x "$SRC_DIR/$DEVICE_PATH/scripts/build_flashable_zip.sh"
-          "$SRC_DIR/$DEVICE_PATH/scripts/build_flashable_zip.sh" \
-            "$PRODUCT_OUT" "$rel" "$DEVICE_NAME" "$build_date" "$full_ver"
-
-          # Sanity-check vendor_boot header v4 & partition size
-          python3 - "$rel/vendor_boot.img" <<'PY'
+          # Strict Header v4, lz4_legacy, bootconfig & AVB verification
+          python3 - "$PRODUCT_OUT/vendor_boot.img" <<'PY'
           import os, struct, sys
           path = sys.argv[1]
           size = os.path.getsize(path)
           with open(path, "rb") as f:
               hdr = f.read(4096)
+              magic = hdr[:8]
+              ver, page_size, _, _, vr_size = struct.unpack_from("<IIIII", hdr, 8)
+              header_size, dtb_size, dtb_addr = struct.unpack_from("<IIQ", hdr, 2096)
+              rt_size, rt_num, rt_ent, bc_size = struct.unpack_from("<IIII", hdr, 2112)
+              def align(x): return (x + page_size - 1) // page_size * page_size
+              o_tbl = align(header_size) + align(vr_size) + align(dtb_size)
+              f.seek(o_tbl)
+              entries = []
+              for i in range(rt_num):
+                  ent = f.read(rt_ent)
+                  sz, off, typ = struct.unpack_from("<III", ent, 0)
+                  name = ent[12:44].split(b"\x00", 1)[0].decode("utf-8", errors="replace")
+                  pos = f.tell()
+                  f.seek(align(header_size) + off)
+                  m = f.read(4)
+                  f.seek(pos)
+                  entries.append((i, name, typ, sz, m.hex()))
+              o_bc = o_tbl + align(rt_size)
+              f.seek(o_bc)
+              bc = f.read(bc_size).decode("utf-8", errors="replace")
               f.seek(size - 64)
               footer = f.read(4)
-          magic = hdr[:8]
-          ver, page_size, _, _, vr_size = struct.unpack_from("<IIIII", hdr, 8)
-          _, dtb_size, dtb_addr = struct.unpack_from("<IIQ", hdr, 2096)
-          rt_size, rt_num, rt_ent, bc_size = struct.unpack_from("<IIII", hdr, 2112)
-          print(f"vendor_boot.img: size={size} magic={magic!r} header_v={ver} page={page_size} ramdisk={vr_size} dtb={dtb_size} dtb_addr={hex(dtb_addr)} entries={rt_num} bootconfig={bc_size} avb_footer={footer!r}")
+          print(f"vendor_boot.img: size={size} magic={magic!r} header_v={ver} page={page_size} ramdisk={vr_size} dtb={dtb_size} dtb_addr={hex(dtb_addr)} entries={rt_num} bootconfig_len={bc_size} avb_footer={footer!r}")
+          for e in entries:
+              print(f"  entry[{e[0]}] name={e[1]!r} type={e[2]} size={e[3]} magic={e[4]}")
+          print(f"  bootconfig: {bc!r}")
           assert magic == b"VNDRBOOT", f"Bad magic: {magic!r}"
           assert ver == 4, f"Expected header v4, got {ver}"
           assert size <= 67108864, f"Image exceeds 64 MiB limit: {size}"
+          assert rt_num == 2, f"Expected 2 ramdisk entries, got {rt_num}"
+          assert entries[0][4] == "02214c18", f"entry[0] not lz4_legacy: {entries[0][4]}"
+          assert entries[1][4] == "02214c18", f"entry[1] not lz4_legacy: {entries[1][4]}"
+          assert entries[1][3] > 1024 * 1024, f"entry[1] recovery ramdisk too small: {entries[1][3]}"
+          assert "androidboot.selinux=permissive" in bc, "bootconfig missing selinux=permissive"
+          assert footer == b"AVBf", f"Missing AVB footer: {footer!r}"
+          print("ALL VENDOR_BOOT CHECKS PASSED!")
           PY
+
+          # Output 1: standalone vendor_boot image (.img)
+          cp "$PRODUCT_OUT/vendor_boot.img" "$rel/$img_name"
+
+          # Outputs 2 & 3: recovery-flashable .zip + PC fastboot toolkit .zip
+          chmod +x "$SRC_DIR/$DEVICE_PATH/scripts/build_flashable_zip.sh"
+          "$SRC_DIR/$DEVICE_PATH/scripts/build_flashable_zip.sh" \
+            "$PRODUCT_OUT" "$rel" "$DEVICE_NAME" "$build_date" "$full_ver"
+
+          echo "Final release files:"
+          ls -lh "$rel"
 
           fmt() { printf '%dh %02dm %02ds' $(($1 / 3600)) $(($1 % 3600 / 60)) $(($1 % 60)); }
           total=$(( $(date +%s) - JOB_START ))
@@ -292,7 +329,7 @@ jobs:
           | Device tree commit | [\`${DT_SHA:0:10}\`](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${DT_SHA}) |
           | Workflow run | [#${GITHUB_RUN_NUMBER}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}) |
 
-          ### Files
+          ### Files (1 IMG + 2 ZIPs)
           | File | Size | SHA-256 |
           |---|---|---|
           ${files}
