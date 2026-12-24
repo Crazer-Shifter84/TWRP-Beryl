@@ -31,7 +31,12 @@ on:
         description: 'Swap size in GB (0 to disable)'
         required: true
         type: string
-        default: '16'
+        default: '30'
+      BUILD_JOBS:
+        description: 'Parallel ninja jobs (3 recommended on 16GB runners to avoid OOM)'
+        required: true
+        type: string
+        default: '3'
       PUBLISH_RELEASE:
         description: 'Publish a GitHub Release (otherwise upload workflow artifact only)'
         required: true
@@ -60,6 +65,7 @@ jobs:
       BUILD_TYPE: ${{ inputs.BUILD_TYPE }}
       LUNCH_RELEASE: ${{ inputs.LUNCH_RELEASE }}
       SWAP_SIZE_GB: ${{ inputs.SWAP_SIZE_GB }}
+      BUILD_JOBS: ${{ inputs.BUILD_JOBS }}
       RELEASE_NOTE: ${{ inputs.RELEASE_NOTE }}
       DEVICE_NAME: beryl
       DEVICE_PATH: device/xiaomi/beryl
@@ -221,10 +227,25 @@ jobs:
           free -h
           df -h "$SRC_DIR"
 
+          [[ "$BUILD_JOBS" =~ ^[1-9][0-9]*$ ]] || { echo "::error::BUILD_JOBS must be a positive integer"; exit 1; }
+          export _JAVA_OPTIONS="-Xmx6g"
+          export NINJA_STATUS="[%f/%t %e] "
+
+          # Delete unused source artifacts from runner temp before peak link phase
+          rm -rf "$GITHUB_WORKSPACE/dt"
+
           touch "$RUNNER_TEMP/build.start"
           t0=$(date +%s)
-          mka adbd vendorbootimage 2>&1 | tee "$RUNNER_TEMP/build.log"
+          echo "Starting mka -j${BUILD_JOBS} adbd vendorbootimage (renice/ionice enabled)..."
+          renice -n 10 $$ >/dev/null 2>&1 || true
+          ionice -c 2 -n 7 -p $$ >/dev/null 2>&1 || true
+          mka -j"$BUILD_JOBS" adbd vendorbootimage 2>&1 | tee "$RUNNER_TEMP/build.log"
           echo "BUILD_SECONDS=$(( $(date +%s) - t0 ))" >> "$GITHUB_ENV"
+
+          echo "=== Post-build resources ==="
+          free -h
+          df -h "$SRC_DIR"
+          sudo dmesg -T 2>/dev/null | grep -iE 'oom|out of memory|killed process' | tail -n 20 || true
 
       - name: Package outputs (2 ZIPs + 1 IMG) and verify vendor_boot
         run: |
