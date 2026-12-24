@@ -100,6 +100,7 @@ fastboot flash vendor_boot TWRP-3.7.1_14-UNOFFICIAL-beryl.img
 fastboot reboot recovery
 Then follow instructions written in Post-Setup.md
 
+---
 
 ### From an Existing Custom Recovery
 Flash `TWRP-3.7.1_14-UNOFFICIAL-beryl.zip` directly (flashes `vendor_boot` on both slots).
