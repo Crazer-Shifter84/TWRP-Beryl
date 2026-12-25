@@ -73,13 +73,17 @@ PRODUCT_PACKAGES += \
 
 # Keymaster
 PRODUCT_PACKAGES += \
+    android.hardware.keymaster@3.0 \
+    android.hardware.keymaster@4.0 \
     android.hardware.keymaster@4.1
 
-# Keymint
+# Keymint & RKP dependencies (required by vendor keymint/keymaster blobs)
 PRODUCT_PACKAGES += \
     android.hardware.security.keymint \
+    android.hardware.security.rkp-V3-ndk \
     android.hardware.security.secureclock \
-    android.hardware.security.sharedsecret
+    android.hardware.security.sharedsecret \
+    libcppcose_rkp
 
 # Vendor ramdisk filesystem tools
 PRODUCT_PACKAGES += \
@@ -88,17 +92,17 @@ PRODUCT_PACKAGES += \
     resize2fs.vendor_ramdisk \
     tune2fs.vendor_ramdisk
 
-PRODUCT_PACKAGES += \
-    fstab.mt6855.vendor_ramdisk
-
 # DRM
 PRODUCT_PACKAGES += \
     android.hardware.drm@1.4
 
 # Additional Target Libraries
 TARGET_RECOVERY_DEVICE_MODULES += \
+    android.hardware.keymaster@3.0 \
+    android.hardware.keymaster@4.0 \
     android.hardware.keymaster@4.1 \
-    android.hardware.keymaster-V4-ndk.so \
+    android.hardware.security.rkp-V3-ndk \
+    libcppcose_rkp \
     libion \
     android.hardware.boot@1.0 \
     android.hardware.boot@1.1 \
@@ -107,7 +111,11 @@ TARGET_RECOVERY_DEVICE_MODULES += \
     libvintf
 
 TW_RECOVERY_ADDITIONAL_RELINK_LIBRARY_FILES += \
+    $(TARGET_OUT_SHARED_LIBRARIES)/android.hardware.keymaster@3.0.so \
+    $(TARGET_OUT_SHARED_LIBRARIES)/android.hardware.keymaster@4.0.so \
     $(TARGET_OUT_SHARED_LIBRARIES)/android.hardware.keymaster@4.1.so \
+    $(TARGET_OUT_SHARED_LIBRARIES)/android.hardware.security.rkp-V3-ndk.so \
+    $(TARGET_OUT_SHARED_LIBRARIES)/libcppcose_rkp.so \
     $(TARGET_OUT_SHARED_LIBRARIES)/libion.so \
     $(TARGET_OUT_SHARED_LIBRARIES)/android.hardware.boot@1.0.so \
     $(TARGET_OUT_SHARED_LIBRARIES)/android.hardware.boot@1.1.so \
@@ -120,9 +128,9 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/recovery/root/first_stage_ramdisk/fstab.mt6855:$(TARGET_COPY_OUT_VENDOR_RAMDISK)/first_stage_ramdisk/fstab.mt6855 \
     $(LOCAL_PATH)/recovery/root/first_stage_ramdisk/fstab.emmc:$(TARGET_COPY_OUT_VENDOR_RAMDISK)/first_stage_ramdisk/fstab.emmc
 
-# Copy stock vendor_ramdisk essentials — sepolicy, context files, snapuserd, init
+# Copy stock vendor_ramdisk essentials — mtk_plpath_utils (into recovery), sepolicy, context files, init
+# (Note: snapuserd is already provided by virtual_ab_ota; custom_bootimg.mk preserves stock platform ramdisk.)
 PRODUCT_COPY_FILES += \
-    $(LOCAL_PATH)/vendor_ramdisk/first_stage_ramdisk/system/bin/snapuserd:$(TARGET_COPY_OUT_VENDOR_RAMDISK)/first_stage_ramdisk/system/bin/snapuserd \
     $(LOCAL_PATH)/vendor_ramdisk/system/bin/mtk_plpath_utils:$(TARGET_COPY_OUT_RECOVERY)/root/system/bin/mtk_plpath_utils \
     $(LOCAL_PATH)/vendor_ramdisk/system/bin/init:$(TARGET_COPY_OUT_VENDOR_RAMDISK)/system/bin/init \
     $(LOCAL_PATH)/vendor_ramdisk/init:$(TARGET_COPY_OUT_VENDOR_RAMDISK)/init \

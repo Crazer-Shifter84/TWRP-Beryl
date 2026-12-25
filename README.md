@@ -41,7 +41,10 @@ This tree is ported cleanly to **pure TWRP (`twrp-14.1`)** from [`IQ-HARRY7/devi
 - Fixed `/sspm_2` display label typo (`sspm_1` → `sspm_2`) in [`recovery/root/system/etc/twrp.flags`](recovery/root/system/etc/twrp.flags).
 - Removed duplicate `/data` line in [`recovery/root/system/etc/recovery.fstab`](recovery/root/system/etc/recovery.fstab).
 - Removed duplicate `vendor.keymint-mitee` init rc lacking `seclabel` under `recovery/root/system/etc/init/` (keeping the properly labeled `vendor/etc/init/` definition imported by `init.recovery.mt6855.rc`).
-- Added dual-ZIP packager ([`scripts/build_flashable_zip.sh`](scripts/build_flashable_zip.sh)) and GitHub Actions workflow ([`.github/workflows/TWRP-Build.yml`](.github/workflows/TWRP-Build.yml)).
+- Bundled HyperOS 3 API 36 runtime prebuilts (`recovery/root/system/lib64/libc++_v36.so` and `prebuilt/keystore2_v36`, injected via `BOARD_RECOVERY_IMAGE_PREPARE`) — matching upstream OrangeFox's `FOX_ADD_API_V36_PREBUILTS=2` so stock HALs and `keystore2` v4 decryption run on pure TWRP 14.1.
+- Added missing transitive vendor library dependencies (`android.hardware.keymaster@3.0`, `@4.0`, `android.hardware.security.rkp-V3-ndk`, `libcppcose_rkp`), removed bogus `android.hardware.keymaster-V4-ndk.so` and duplicate `snapuserd` copy in [`device.mk`](device.mk).
+- Removed blocking 2-second debug log dump from [`recovery/root/init.recovery.mt6855.rc`](recovery/root/init.recovery.mt6855.rc) and fixed fallback/SPL bugs in [`recovery/root/system/bin/prepdecrypt.sh`](recovery/root/system/bin/prepdecrypt.sh).
+- Added dual-ZIP packager ([`scripts/build_flashable_zip.sh`](scripts/build_flashable_zip.sh)) extracting the real `lz4_legacy`-compressed recovery fragment from `vendor_boot.img` with safe `update-binary` checks, and GitHub Actions workflow ([`.github/workflows/TWRP-Build.yml`](.github/workflows/TWRP-Build.yml)) auto-patching upstream `twrp-14.1` bugs (`kernel.mk`, `libtar/Android.mk`, `bootable/recovery/Android.mk`).
 
 ---
 
@@ -49,7 +52,7 @@ This tree is ported cleanly to **pure TWRP (`twrp-14.1`)** from [`IQ-HARRY7/devi
 
 Upstream `fox_14.1` (HyperOS 3) reports working touchscreen, display, USB/ADB/MTP, FastbootD, internal storage, microSD, FBE decryption, backup/restore, ZIP flashing, partition mounting, reboot options, and vibration, with SELinux running **Permissive**.
 
-This pure TWRP 14.1 port keeps the exact working ramdisk, TEE/KeyMint/Gatekeeper/bootctrl blobs, sepolicy, and `vendor_boot` repacking strategy, and should be hardware-tested before daily use.
+This pure TWRP 14.1 port keeps the exact working ramdisk, TEE/KeyMint/Gatekeeper/bootctrl blobs, API 36 `libc++_v36.so` / `keystore2_v36`, sepolicy, and `vendor_boot` repacking strategy, and should be hardware-tested before daily use.
 
 > **Optional UI tuning:** On the 1080×2400 AMOLED panel, if the status bar overlaps the camera cutout, you can adjust `TW_Y_OFFSET` / `TW_H_OFFSET` in `BoardConfig.mk` after first-boot verification.
 
@@ -60,11 +63,11 @@ This pure TWRP 14.1 port keeps the exact working ramdisk, TEE/KeyMint/Gatekeeper
 ### Option 1: GitHub Actions (Recommended)
 1. Push this branch to GitHub.
 2. Open the **Actions** tab → **TWRP [INITIAL BUILD-READY TO TEST] 14.1** → **Run workflow**.
-3. Defaults (`twrp-14.1`, `eng`) produce **1 IMG + 2 ZIPs**:
+3. Defaults (`twrp-14.1`, `ap2a`, `eng`, `30` GB swap, `-j3`) produce **1 IMG + 2 ZIPs**:
    - `TWRP-3.7.1_14-UNOFFICIAL-beryl-YYYYMMDD.img` (`vendor_boot.img`)
    - `TWRP-3.7.1_14-UNOFFICIAL-beryl-YYYYMMDD.zip` (recovery-flashable installer; flashes both A/B slots)
-   - `TWRP-3.7.1_14-UNOFFICIAL-beryl-fastboot-YYYYMMDD.zip` (PC fastboot & fastbootd toolkit with active-slot, both-slots, and ramdisk-only scripts + standalone `vendor_ramdisk_recovery.cpio`)
-   - SHA-256 checksums and strict Header v4 / `lz4_legacy` / AVB verification in the job summary.
+   - `TWRP-3.7.1_14-UNOFFICIAL-beryl-fastboot-YYYYMMDD.zip` (PC fastboot & fastbootd toolkit with active-slot, both-slots, and ramdisk-only scripts + `lz4_legacy`-compressed `vendor_ramdisk_recovery.cpio`)
+   - SHA-256 checksums and strict Header v4 / `lz4_legacy` / DTB / AVB / API v36 verification in the job summary.
 
 ### Option 2: Local Build
 ```bash
@@ -77,9 +80,21 @@ repo sync -c --force-sync --no-clone-bundle --no-tags -j$(nproc) external/guava 
 
 git clone -b TWRP-14.1 https://github.com/Crazer-Shifter84/TWRP-Beryl.git device/xiaomi/beryl
 
+# Fix upstream twrp-14.1 Android.mk / libtar/Android.mk deprecated *-ndk_platform names
+for mk in bootable/recovery/libtar/Android.mk bootable/recovery/Android.mk; do
+  sed -i \
+    -e 's/android\.security\.apc-ndk_platform/android.security.apc-ndk/g' \
+    -e 's/android\.system\.keystore2-V1-ndk_platform/android.system.keystore2-V4-ndk/g' \
+    -e 's/android\.security\.authorization-ndk_platform/android.security.authorization-ndk/g' \
+    -e 's/android\.security\.maintenance-ndk_platform/android.security.maintenance-ndk/g' \
+    "$mk"
+done
+# Also apply the vendor/twrp/build/tasks/kernel.mk:594 fix from .github/workflows/TWRP-Build.yml
+chmod +x external/magisk-prebuilt/prebuilt/magiskboot_x86_64
+
 export ALLOW_MISSING_DEPENDENCIES=true
 source build/envsetup.sh
-lunch twrp_beryl-eng
+lunch twrp_beryl-ap2a-eng
 mka adbd vendorbootimage
 ```
 

@@ -161,11 +161,16 @@ update_default_values()
 			$5 "$4"
 		else
 			log_print 0 "No Original $3 found. Setting default value..."
-			osver=$osver_twrp
-			patchlevel=$patchlevel_twrp
-			$setprop_bin "$4" "$1"
+			if [ "$4" = "ro.build.version.release" ]; then
+				fallback_val="$osver_twrp"
+				osver="$osver_twrp"
+			else
+				fallback_val="$patchlevel_twrp"
+				patchlevel="$patchlevel_twrp"
+			fi
+			$setprop_bin "$4" "$fallback_val"
 			log_print 2 "Updating $DEFAULTPROP with default $3..."
-			echo "$4=$1" >> "/$DEFAULTPROP";
+			echo "$4=$fallback_val" >> "/$DEFAULTPROP";
 			$5 "$4"
 		fi
 	else
@@ -371,7 +376,7 @@ if [ "$sdkver" -ge 26 ]; then
 					venpatchlevel=$(getprop ro.vendor.build.security_patch)
 					log_print 2 "Current Vendor Security Patch Level: $venpatchlevel"
 					venpatchlevel_device=$(grep -i -m 1 'ro.vendor.build.security_patch=' "$TEMPVEN/$BUILDPROP"  | cut -f2 -d'=' -s)
-					if ! [ "$venpatchlevel" = "venpatchlevel_device" ]; then
+					if ! [ "$venpatchlevel" = "$venpatchlevel_device" ]; then
 						$setprop_bin "ro.vendor.build.security_patch" "$venpatchlevel_device"
 						sed -i "s/ro.vendor.build.security_patch=.*/ro.vendor.build.security_patch=""$venpatchlevel_device""/g" "/$DEFAULTPROP" ;
 						venpatchlevel_new=$(getprop ro.vendor.build.security_patch)

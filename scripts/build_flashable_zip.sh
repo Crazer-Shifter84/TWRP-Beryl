@@ -6,9 +6,9 @@
 # Generates two ZIP packages for vendor_boot Header v4 devices (beryl):
 #   1. Recovery-flashable ZIP: flashes vendor_boot.img to both A/B slots from
 #      an existing custom recovery (TWRP / OrangeFox / PBRP).
-#   2. Fastboot toolkit ZIP: includes vendor_boot.img, optional standalone
-#      recovery ramdisk cpio, and Windows/Linux/macOS fastboot & fastbootd
-#      flashing scripts (active slot, both slots, or ramdisk-only).
+#   2. Fastboot toolkit ZIP: includes vendor_boot.img, the lz4_legacy-compressed
+#      recovery ramdisk fragment extracted straight from vendor_boot.img, and
+#      Windows/Linux/macOS fastboot & fastbootd flashing scripts.
 #
 
 set -euo pipefail
@@ -20,8 +20,8 @@ BUILD_DATE="${4:-$(date +%Y%m%d)}"
 TWRP_VERSION="${5:-3.7.1_14-UNOFFICIAL}"
 
 VENDOR_BOOT_IMG="$OUTPUT_DIR/vendor_boot.img"
-if [ ! -f "$VENDOR_BOOT_IMG" ]; then
-  echo "Error: vendor_boot.img not found at $VENDOR_BOOT_IMG"
+if [ ! -s "$VENDOR_BOOT_IMG" ]; then
+  echo "Error: vendor_boot.img missing or empty at $VENDOR_BOOT_IMG"
   exit 1
 fi
 
@@ -56,7 +56,7 @@ OUTFD=/proc/self/fd/$2
 ZIPFILE="$3"
 
 ui_print() {
-  echo -e "ui_print $1\nui_print" > "$OUTFD"
+  printf 'ui_print %s\nui_print\n' "$1" > "$OUTFD"
 }
 
 ui_print "==============================================="
@@ -75,12 +75,12 @@ fi
 
 ui_print "- Active boot slot: ${SLOT:-none}"
 
-# Locate vendor_boot block device
+# Locate vendor_boot block device (unquoted glob for platform/*)
 BLOCK_DEV=""
 for p in \
   "/dev/block/bootdevice/by-name/vendor_boot${SLOT}" \
   "/dev/block/by-name/vendor_boot${SLOT}" \
-  "/dev/block/platform/*/by-name/vendor_boot${SLOT}" \
+  /dev/block/platform/*/by-name/vendor_boot${SLOT} \
   "/dev/block/mapper/vendor_boot${SLOT}" \
   "/dev/block/bootdevice/by-name/vendor_boot" \
   "/dev/block/by-name/vendor_boot"
@@ -107,8 +107,18 @@ unzip -o "$ZIPFILE" "vendor_boot.img" -d "$TMP_EXTRACT" >/dev/null 2>&1 || {
   exit 1
 }
 
+if [ ! -s "$TMP_EXTRACT/vendor_boot.img" ]; then
+  ui_print "! Error: Extracted vendor_boot.img is empty!"
+  rm -rf "$TMP_EXTRACT"
+  exit 1
+fi
+
 ui_print "- Flashing TWRP image to vendor_boot${SLOT}..."
-dd if="$TMP_EXTRACT/vendor_boot.img" of="$BLOCK_DEV" bs=4096 2>/dev/null
+dd if="$TMP_EXTRACT/vendor_boot.img" of="$BLOCK_DEV" bs=4096 2>/dev/null || {
+  ui_print "! Error: Failed writing to $BLOCK_DEV!"
+  rm -rf "$TMP_EXTRACT"
+  exit 1
+}
 sync
 
 # Also flash inactive slot if A/B slot suffix exists
@@ -118,11 +128,13 @@ if [ -n "$SLOT" ]; then
   for other_p in \
     "/dev/block/bootdevice/by-name/vendor_boot${OTHER_SLOT}" \
     "/dev/block/by-name/vendor_boot${OTHER_SLOT}" \
-    "/dev/block/platform/*/by-name/vendor_boot${OTHER_SLOT}"
+    /dev/block/platform/*/by-name/vendor_boot${OTHER_SLOT}
   do
     if [ -b "$other_p" ] || [ -e "$other_p" ]; then
       ui_print "- Also flashing inactive slot (${OTHER_SLOT}): $other_p..."
-      dd if="$TMP_EXTRACT/vendor_boot.img" of="$other_p" bs=4096 2>/dev/null
+      dd if="$TMP_EXTRACT/vendor_boot.img" of="$other_p" bs=4096 2>/dev/null || {
+        ui_print "! Warning: Failed writing to inactive slot $other_p!"
+      }
       sync
       break
     fi
@@ -146,11 +158,37 @@ chmod 0755 "$TMP_REC/META-INF/com/google/android/update-binary"
 echo "Packaging fastboot toolkit ZIP: ${FASTBOOT_ZIP_NAME}..."
 cp "$VENDOR_BOOT_IMG" "$TMP_FB/vendor_boot.img"
 
-if [ -f "$OUTPUT_DIR/ramdisk-recovery.cpio" ]; then
-  cp "$OUTPUT_DIR/ramdisk-recovery.cpio" "$TMP_FB/vendor_ramdisk_recovery.cpio"
-elif [ -f "$OUTPUT_DIR/vendor_ramdisk_recovery.cpio" ]; then
-  cp "$OUTPUT_DIR/vendor_ramdisk_recovery.cpio" "$TMP_FB/vendor_ramdisk_recovery.cpio"
-fi
+# Extract the exact lz4_legacy-compressed 'recovery' ramdisk fragment from vendor_boot.img
+# (Header v4 fastbootd vendor_boot:recovery expects the compressed ramdisk fragment, NOT raw cpio).
+python3 - "$VENDOR_BOOT_IMG" "$TMP_FB/vendor_ramdisk_recovery.cpio" << 'PY'
+import struct, sys
+src, dst = sys.argv[1], sys.argv[2]
+with open(src, "rb") as f:
+    hdr = f.read(4096)
+    if hdr[:8] != b"VNDRBOOT":
+        sys.exit(0)
+    ver, page_size, _, _, vr_size = struct.unpack_from("<IIIII", hdr, 8)
+    if ver != 4:
+        sys.exit(0)
+    header_size, dtb_size, _ = struct.unpack_from("<IIQ", hdr, 2096)
+    _, rt_num, rt_ent, _ = struct.unpack_from("<IIII", hdr, 2112)
+    def align(x): return (x + page_size - 1) // page_size * page_size
+    o_ramdisk = align(header_size)
+    o_tbl = o_ramdisk + align(vr_size) + align(dtb_size)
+    f.seek(o_tbl)
+    for _ in range(rt_num):
+        ent = f.read(rt_ent)
+        sz, off, typ = struct.unpack_from("<III", ent, 0)
+        name = ent[12:44].split(b"\x00", 1)[0].decode("utf-8", errors="replace")
+        if name == "recovery" or typ == 2:
+            f.seek(o_ramdisk + off)
+            frag = f.read(sz)
+            assert frag[:4] == b"\x02\x21\x4c\x18", f"Unexpected ramdisk magic: {frag[:4].hex()}"
+            with open(dst, "wb") as out:
+                out.write(frag)
+            print(f"Extracted compressed recovery fragment '{name}' ({sz} bytes, lz4_legacy)")
+            break
+PY
 
 cat > "$TMP_FB/flash-whole-image.sh" << 'EOF'
 #!/bin/sh

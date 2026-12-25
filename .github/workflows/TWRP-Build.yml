@@ -20,13 +20,13 @@ on:
           - userdebug
           - user
       LUNCH_RELEASE:
-        description: 'Lunch release config (leave empty for auto)'
+        description: 'Lunch release config (ap2a recommended for twrp-14.1)'
         required: false
         type: choice
-        default: ''
+        default: 'ap2a'
         options:
-          - ''
           - ap2a
+          - ''
       SWAP_SIZE_GB:
         description: 'Swap size in GB (0 to disable)'
         required: true
@@ -189,7 +189,7 @@ jobs:
           cp -a "$GITHUB_WORKSPACE/dt" "$SRC_DIR/$DEVICE_PATH"
 
           # Fix upstream TeamWin/android_vendor_twrp kernel.mk:594 ("commands commence before first target" / "missing separator")
-          # when NEEDS_KERNEL_COPY=true, TW_LOAD_VENDOR_MODULES is set, and TARGET_PREBUILT_KERNEL is defined.
+          # and guard $(DEPMOD) so builds without bundled .ko files or prebuilt host depmod never fail.
           if [ -f "$SRC_DIR/vendor/twrp/build/tasks/kernel.mk" ]; then
             python3 - "$SRC_DIR/vendor/twrp/build/tasks/kernel.mk" <<'PY'
           import pathlib, sys
@@ -209,7 +209,10 @@ jobs:
           \t$(transform-prebuilt-to-target)
           ifneq ($(TW_LOAD_VENDOR_MODULES),)
           ifdef TARGET_PREBUILT_KERNEL
-          \t$(call twrp-depmod)
+          \t@if [ -x "$(DEPMOD)" ] && [ -n "$$(find $(TARGET_RECOVERY_ROOT_OUT)/vendor/lib/modules -name '*.ko' 2>/dev/null)" ]; then \\
+          \t\tmkdir -p $(TARGET_RECOVERY_ROOT_OUT)/vendor/lib/modules/1.1; \\
+          \t\t$(DEPMOD) -b $(TARGET_RECOVERY_ROOT_OUT)/vendor 1.1; \\
+          \tfi
           endif
           endif
           endif"""
@@ -219,11 +222,27 @@ jobs:
           PY
           fi
 
-          # Fix upstream TeamWin/android_bootable_recovery libtar/Android.mk referencing
-          # removed *-ndk_platform libraries (apc, keystore2, authorization, maintenance) on twrp-14.1.
-          if [ -f "$SRC_DIR/bootable/recovery/libtar/Android.mk" ]; then
-            sed -i '/-ndk_platform/d' "$SRC_DIR/bootable/recovery/libtar/Android.mk"
-          fi
+          # Fix upstream TeamWin/android_bootable_recovery Android.mk and libtar/Android.mk referencing
+          # removed Android 12 *-ndk_platform libraries instead of Android 14 *-ndk / V4-ndk modules.
+          for mk in \
+            "$SRC_DIR/bootable/recovery/libtar/Android.mk" \
+            "$SRC_DIR/bootable/recovery/Android.mk"; do
+            if [ -f "$mk" ]; then
+              sed -i \
+                -e 's/android\.security\.apc-ndk_platform/android.security.apc-ndk/g' \
+                -e 's/android\.system\.keystore2-V1-ndk_platform/android.system.keystore2-V4-ndk/g' \
+                -e 's/android\.security\.authorization-ndk_platform/android.security.authorization-ndk/g' \
+                -e 's/android\.security\.maintenance-ndk_platform/android.security.maintenance-ndk/g' \
+                "$mk"
+              echo "Patched $mk:"
+              grep -nE 'apc-ndk|keystore2-V4-ndk|authorization-ndk|maintenance-ndk' "$mk" || true
+              if grep -q -- '-ndk_platform' "$mk"; then
+                echo "::error::Remaining -ndk_platform found in $mk"
+                grep -n -- '-ndk_platform' "$mk"
+                exit 1
+              fi
+            fi
+          done
 
           # Ensure 64-bit magiskboot in external/magisk-prebuilt is executable
           for mb in \
@@ -299,10 +318,10 @@ jobs:
             exit 1
           fi
 
-          # Strict Header v4, lz4_legacy, bootconfig & AVB verification
-          python3 - "$PRODUCT_OUT/vendor_boot.img" <<'PY'
-          import os, struct, sys
-          path = sys.argv[1]
+          # Strict Header v4, lz4_legacy, DTB, bootconfig, AVB & API v36 prebuilts verification
+          python3 - "$PRODUCT_OUT/vendor_boot.img" "$SRC_DIR/external/magisk-prebuilt/prebuilt/magiskboot_x86_64" <<'PY'
+          import hashlib, os, struct, subprocess, sys, tempfile
+          path, magiskboot = sys.argv[1], sys.argv[2]
           size = os.path.getsize(path)
           with open(path, "rb") as f:
               hdr = f.read(4096)
@@ -311,16 +330,21 @@ jobs:
               header_size, dtb_size, dtb_addr = struct.unpack_from("<IIQ", hdr, 2096)
               rt_size, rt_num, rt_ent, bc_size = struct.unpack_from("<IIII", hdr, 2112)
               def align(x): return (x + page_size - 1) // page_size * page_size
-              o_tbl = align(header_size) + align(vr_size) + align(dtb_size)
+              o_ramdisk = align(header_size)
+              o_tbl = o_ramdisk + align(vr_size) + align(dtb_size)
               f.seek(o_tbl)
               entries = []
+              rec_frag = None
               for i in range(rt_num):
                   ent = f.read(rt_ent)
                   sz, off, typ = struct.unpack_from("<III", ent, 0)
                   name = ent[12:44].split(b"\x00", 1)[0].decode("utf-8", errors="replace")
                   pos = f.tell()
-                  f.seek(align(header_size) + off)
+                  f.seek(o_ramdisk + off)
                   m = f.read(4)
+                  if name == "recovery" or typ == 2:
+                      f.seek(o_ramdisk + off)
+                      rec_frag = f.read(sz)
                   f.seek(pos)
                   entries.append((i, name, typ, sz, m.hex()))
               o_bc = o_tbl + align(rt_size)
@@ -335,13 +359,44 @@ jobs:
           assert magic == b"VNDRBOOT", f"Bad magic: {magic!r}"
           assert ver == 4, f"Expected header v4, got {ver}"
           assert size <= 67108864, f"Image exceeds 64 MiB limit: {size}"
+          assert dtb_size == 266395, f"Unexpected DTB size: {dtb_size}"
+          assert dtb_addr == 0x47c80000, f"Unexpected DTB addr: {hex(dtb_addr)}"
           assert rt_num == 2, f"Expected 2 ramdisk entries, got {rt_num}"
           assert entries[0][4] == "02214c18", f"entry[0] not lz4_legacy: {entries[0][4]}"
           assert entries[1][4] == "02214c18", f"entry[1] not lz4_legacy: {entries[1][4]}"
           assert entries[1][3] > 1024 * 1024, f"entry[1] recovery ramdisk too small: {entries[1][3]}"
           assert "androidboot.selinux=permissive" in bc, "bootconfig missing selinux=permissive"
           assert footer == b"AVBf", f"Missing AVB footer: {footer!r}"
-          print("ALL VENDOR_BOOT CHECKS PASSED!")
+
+          # Verify API v36 prebuilts inside decompressed recovery ramdisk cpio
+          assert rec_frag is not None, "Missing recovery ramdisk fragment"
+          with tempfile.TemporaryDirectory() as td:
+              comp = os.path.join(td, "rec.lz4")
+              dec = os.path.join(td, "rec.cpio")
+              open(comp, "wb").write(rec_frag)
+              subprocess.check_call([magiskboot, "decompress", comp, dec])
+              data = open(dec, "rb").read()
+              pos = 0
+              found = {}
+              wanted = {
+                  "system/lib64/libc++_v36.so": "b12efcb4f818cdae7b1e301b9a2fbbf3d2252ee05e6be549b891a3e3228cc225",
+                  "system/bin/keystore2": "7ce033d61dec26da96c45ae3a33e7a367e24c11d4e86a77b1a2d1d6010482f8f",
+              }
+              while pos + 110 <= len(data) and data[pos:pos+6] == b"070701":
+                  ns = int(data[pos+94:pos+102], 16)
+                  fs = int(data[pos+54:pos+62], 16)
+                  n = data[pos+110:pos+110+ns-1].decode("utf-8", errors="replace")
+                  if n == "TRAILER!!!":
+                      break
+                  ds = (pos + 110 + ns + 3) & ~3
+                  if n in wanted:
+                      found[n] = hashlib.sha256(data[ds:ds+fs]).hexdigest()
+                  pos = (ds + fs + 3) & ~3
+              for k, exp in wanted.items():
+                  got = found.get(k)
+                  print(f"  ramdisk check {k}: {'OK' if got == exp else f'FAIL ({got})'}")
+                  assert got == exp, f"Mismatch or missing {k}: got={got} expected={exp}"
+          print("ALL VENDOR_BOOT + API v36 CHECKS PASSED!")
           PY
 
           # Output 1: standalone vendor_boot image (.img)
