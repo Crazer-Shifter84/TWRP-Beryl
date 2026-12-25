@@ -44,7 +44,8 @@ This tree is ported cleanly to **pure TWRP (`twrp-14.1`)** from [`IQ-HARRY7/devi
 - Bundled HyperOS 3 API 36 runtime prebuilts (`recovery/root/system/lib64/libc++_v36.so` and `prebuilt/keystore2_v36`, injected via `BOARD_RECOVERY_IMAGE_PREPARE`) — matching upstream OrangeFox's `FOX_ADD_API_V36_PREBUILTS=2` so stock HALs and `keystore2` v4 decryption run on pure TWRP 14.1.
 - Added missing transitive vendor library dependencies (`android.hardware.keymaster@3.0`, `@4.0`, `android.hardware.security.rkp-V3-ndk`, `libcppcose_rkp`), removed bogus `android.hardware.keymaster-V4-ndk.so` and duplicate `snapuserd` copy in [`device.mk`](device.mk).
 - Removed blocking 2-second debug log dump from [`recovery/root/init.recovery.mt6855.rc`](recovery/root/init.recovery.mt6855.rc) and fixed fallback/SPL bugs in [`recovery/root/system/bin/prepdecrypt.sh`](recovery/root/system/bin/prepdecrypt.sh).
-- Added dual-ZIP packager ([`scripts/build_flashable_zip.sh`](scripts/build_flashable_zip.sh)) extracting the real `lz4_legacy`-compressed recovery fragment from `vendor_boot.img` with safe `update-binary` checks, and GitHub Actions workflow ([`.github/workflows/TWRP-Build.yml`](.github/workflows/TWRP-Build.yml)) auto-patching upstream `twrp-14.1` bugs (`kernel.mk`, `libtar/Android.mk`, `bootable/recovery/Android.mk`).
+- Switched the recovery target to 64-bit-only (`core_64_bit_only.mk`, removing unused 32-bit `TARGET_2ND_ARCH` targets) and added AIDL GateKeeper, KeyMint V3, Boot Control, Fastboot V1, KeyMintUtils, sysutils, and `system_ext/bin/hwservicemanager` relink entries.
+- Added dual-ZIP packager ([`scripts/build_flashable_zip.sh`](scripts/build_flashable_zip.sh)) extracting the real `lz4_legacy`-compressed recovery fragment from `vendor_boot.img` with safe `update-binary` checks, [`scripts/patch_twrp_14.py`](scripts/patch_twrp_14.py), [`scripts/patch_vold_fscrypt.py`](scripts/patch_vold_fscrypt.py), and GitHub Actions workflow ([`.github/workflows/TWRP-Build.yml`](.github/workflows/TWRP-Build.yml)) auto-patching upstream `twrp-14.1` build, linker, FDE removal, AIDL GateKeeper, and bounded `keystore2` wait issues.
 
 ---
 
@@ -63,41 +64,35 @@ This pure TWRP 14.1 port keeps the exact working ramdisk, TEE/KeyMint/Gatekeeper
 ### Option 1: GitHub Actions (Recommended)
 1. Push this branch to GitHub.
 2. Open the **Actions** tab → **TWRP [INITIAL BUILD-READY TO TEST] 14.1** → **Run workflow**.
-3. Defaults (`twrp-14.1`, `ap2a`, `eng`, `30` GB swap, `-j3`) produce **1 IMG + 2 ZIPs**:
+3. Defaults (`twrp-14.1`, `ap2a`, `eng`, `16` GB disk swap + 4 GB zram, `-j4`) produce **1 IMG + 2 ZIPs**:
    - `TWRP-3.7.1_14-UNOFFICIAL-beryl-YYYYMMDD.img` (`vendor_boot.img`)
    - `TWRP-3.7.1_14-UNOFFICIAL-beryl-YYYYMMDD.zip` (recovery-flashable installer; flashes both A/B slots)
    - `TWRP-3.7.1_14-UNOFFICIAL-beryl-fastboot-YYYYMMDD.zip` (PC fastboot & fastbootd toolkit with active-slot, both-slots, and ramdisk-only scripts + `lz4_legacy`-compressed `vendor_ramdisk_recovery.cpio`)
-   - SHA-256 checksums and strict Header v4 / `lz4_legacy` / DTB / AVB / API v36 verification in the job summary.
+   - SHA-256 checksums and strict Header v4 / `lz4_legacy` / DTB / AVB / API v36 / full ELF `DT_NEEDED` closure verification in the job summary.
 
 ### Option 2: Local Build
 ```bash
-repo init --depth=1 -u https://github.com/minimal-manifest-twrp/platform_manifest_twrp_aosp.git -b twrp-14.1
-repo sync -c --force-sync --no-clone-bundle --no-tags -j$(nproc)
+repo init --depth=1 --no-repo-verify -g default,-mips,-darwin,-notdefault \
+  -u https://github.com/minimal-manifest-twrp/platform_manifest_twrp_aosp.git -b twrp-14.1
+repo sync -c -j8 --force-sync --no-clone-bundle --no-tags --optimized-fetch --prune
 
 # Restore external/guava if stripped by remove-minimal.xml
 sed -i '/guava/d;/gflags/d' .repo/manifests/remove-minimal.xml
-repo sync -c --force-sync --no-clone-bundle --no-tags -j$(nproc) external/guava external/gflags
+repo sync -c --force-sync --no-clone-bundle --no-tags -j8 external/guava external/gflags
 
 git clone -b TWRP-14.1 https://github.com/Crazer-Shifter84/TWRP-Beryl.git device/xiaomi/beryl
 
-# Fix upstream twrp-14.1 Android.mk / libtar/Android.mk deprecated *-ndk_platform names
-for mk in bootable/recovery/libtar/Android.mk bootable/recovery/Android.mk; do
-  sed -i \
-    -e 's/android\.security\.apc-ndk_platform/android.security.apc-ndk/g' \
-    -e 's/android\.system\.keystore2-V1-ndk_platform/android.system.keystore2-V4-ndk/g' \
-    -e 's/android\.security\.authorization-ndk_platform/android.security.authorization-ndk/g' \
-    -e 's/android\.security\.maintenance-ndk_platform/android.security.maintenance-ndk/g' \
-    "$mk"
-done
-# Fix upstream twrp-14.1 system/vold missing fscrypt union API (commit b45786cb9e)
+# Apply verified twrp-14.1 build, linker, relink, FDE removal, AIDL GateKeeper, and fscrypt union fixes
+python3 device/xiaomi/beryl/scripts/patch_twrp_14.py .
 python3 device/xiaomi/beryl/scripts/patch_vold_fscrypt.py system/vold
-# Also apply the vendor/twrp/build/tasks/kernel.mk:594 fix from .github/workflows/TWRP-Build.yml
 chmod +x external/magisk-prebuilt/prebuilt/magiskboot_x86_64
 
 export ALLOW_MISSING_DEPENDENCIES=true
 source build/envsetup.sh
 lunch twrp_beryl-ap2a-eng
 mka adbd vendorbootimage
+rm -f "$OUT/recovery/root/relink_"*-timestamp
+mka relink_libraries relink_binaries vendorbootimage
 ```
 
 Output image: `out/target/product/beryl/vendor_boot.img` (must stay ≤ 64 MiB).

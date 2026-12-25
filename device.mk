@@ -92,16 +92,17 @@ PRODUCT_PACKAGES += \
     resize2fs.vendor_ramdisk \
     tune2fs.vendor_ramdisk
 
-# DRM
-PRODUCT_PACKAGES += \
-    android.hardware.drm@1.4
-
 # Additional Target Libraries
 TARGET_RECOVERY_DEVICE_MODULES += \
     android.hardware.keymaster@3.0 \
     android.hardware.keymaster@4.0 \
     android.hardware.keymaster@4.1 \
+    android.hardware.security.keymint-V3-ndk \
     android.hardware.security.rkp-V3-ndk \
+    android.hardware.gatekeeper-V1-ndk \
+    android.hardware.fastboot-V1-ndk \
+    lib_android_keymaster_keymint_utils \
+    libboot_control_client \
     libcppcose_rkp \
     libion \
     android.hardware.boot@1.0 \
@@ -114,7 +115,12 @@ TW_RECOVERY_ADDITIONAL_RELINK_LIBRARY_FILES += \
     $(TARGET_OUT_SHARED_LIBRARIES)/android.hardware.keymaster@3.0.so \
     $(TARGET_OUT_SHARED_LIBRARIES)/android.hardware.keymaster@4.0.so \
     $(TARGET_OUT_SHARED_LIBRARIES)/android.hardware.keymaster@4.1.so \
+    $(TARGET_OUT_SHARED_LIBRARIES)/android.hardware.security.keymint-V3-ndk.so \
     $(TARGET_OUT_SHARED_LIBRARIES)/android.hardware.security.rkp-V3-ndk.so \
+    $(TARGET_OUT_SHARED_LIBRARIES)/android.hardware.gatekeeper-V1-ndk.so \
+    $(TARGET_OUT_SHARED_LIBRARIES)/android.hardware.fastboot-V1-ndk.so \
+    $(TARGET_OUT_SHARED_LIBRARIES)/lib_android_keymaster_keymint_utils.so \
+    $(TARGET_OUT_SHARED_LIBRARIES)/libboot_control_client.so \
     $(TARGET_OUT_SHARED_LIBRARIES)/libcppcose_rkp.so \
     $(TARGET_OUT_SHARED_LIBRARIES)/libion.so \
     $(TARGET_OUT_SHARED_LIBRARIES)/android.hardware.boot@1.0.so \

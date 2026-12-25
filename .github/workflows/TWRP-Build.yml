@@ -28,15 +28,15 @@ on:
           - ap2a
           - ''
       SWAP_SIZE_GB:
-        description: 'Swap size in GB (0 to disable)'
+        description: 'Disk swap size in GB (0 to disable disk swapfile)'
         required: true
         type: string
-        default: '30'
+        default: '16'
       BUILD_JOBS:
-        description: 'Parallel ninja jobs (3 recommended on 16GB runners to avoid OOM)'
+        description: 'Parallel ninja jobs (4 recommended with zram + swap on 4-vCPU 16GB runners)'
         required: true
         type: string
-        default: '3'
+        default: '4'
       PUBLISH_RELEASE:
         description: 'Publish a GitHub Release (otherwise upload workflow artifact only)'
         required: true
@@ -87,11 +87,24 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
             /opt/hostedtoolcache /usr/share/swift /usr/local/share/powershell \
             /usr/local/share/chromium /usr/local/share/boost /opt/az /opt/microsoft \
-            /usr/lib/google-cloud-sdk
+            /usr/lib/google-cloud-sdk /usr/lib/jvm/* /usr/share/miniconda \
+            /usr/local/lib/node_modules /opt/google/chrome \
+            /usr/local/share/edge_driver /usr/local/share/chromedriver \
+            /usr/local/share/gecko_driver /usr/local/julia* /usr/share/kotlinc \
+            /usr/share/rust "$HOME/.rustup" "$HOME/.cargo" /root/.rustup /usr/local/.cargo
           sudo docker image prune --all --force > /dev/null 2>&1 || true
 
           sudo swapoff -a || true
           sudo rm -f /mnt/swapfile
+
+          {
+            if sudo modprobe zram 2>/dev/null && [ -b /dev/zram0 ]; then
+              echo lz4 | sudo tee /sys/block/zram0/comp_algorithm > /dev/null 2>&1 || true
+              echo 4G | sudo tee /sys/block/zram0/disksize > /dev/null
+              sudo mkswap /dev/zram0 > /dev/null
+              sudo swapon -p 100 /dev/zram0
+            fi
+          } || echo "::warning::zram setup unavailable; continuing with disk swap only"
 
           free_gb() { df -BG --output=avail "$1" | awk 'NR==2 {gsub(/G/, ""); print $1}'; }
           dev_of() { stat -c %d "$1"; }
@@ -132,6 +145,8 @@ jobs:
             bc bison build-essential cpio curl flex g++-multilib gcc-multilib git gnupg gperf \
             lib32ncurses-dev lib32z1-dev libc6-dev-i386 libelf-dev libncurses-dev libssl-dev \
             libxml2-utils lz4 pkg-config python-is-python3 python3 rsync unzip xsltproc zip zlib1g-dev
+          sudo apt-get clean
+          sudo rm -rf /var/lib/apt/lists/*
 
           mkdir -p "$HOME/bin"
           curl -fsSL --retry 5 --retry-all-errors \
@@ -151,11 +166,11 @@ jobs:
           t0=$(date +%s)
 
           repo init -u https://github.com/minimal-manifest-twrp/platform_manifest_twrp_aosp.git \
-            -b "$MANIFEST_BRANCH" --depth=1
+            -b "$MANIFEST_BRANCH" --depth=1 --no-repo-verify -g default,-mips,-darwin,-notdefault
 
           ok=0
           for attempt in 1 2 3; do
-            if repo sync -c -j"$(nproc)" --force-sync --no-clone-bundle --no-tags; then
+            if repo sync -c -j8 --force-sync --no-clone-bundle --no-tags --optimized-fetch --prune; then
               ok=1
               break
             fi
@@ -168,7 +183,7 @@ jobs:
           if [ -f .repo/manifests/remove-minimal.xml ]; then
             if grep -qE 'guava|gflags' .repo/manifests/remove-minimal.xml; then
               sed -i '/guava/d;/gflags/d' .repo/manifests/remove-minimal.xml
-              repo sync -c --force-sync --no-clone-bundle --no-tags -j"$(nproc)" external/guava external/gflags || true
+              repo sync -c --force-sync --no-clone-bundle --no-tags -j8 external/guava external/gflags || true
             fi
           fi
 
@@ -188,61 +203,10 @@ jobs:
           mkdir -p "$(dirname "$SRC_DIR/$DEVICE_PATH")"
           cp -a "$GITHUB_WORKSPACE/dt" "$SRC_DIR/$DEVICE_PATH"
 
-          # Fix upstream TeamWin/android_vendor_twrp kernel.mk:594 ("commands commence before first target" / "missing separator")
-          # and guard $(DEPMOD) so builds without bundled .ko files or prebuilt host depmod never fail.
-          if [ -f "$SRC_DIR/vendor/twrp/build/tasks/kernel.mk" ]; then
-            python3 - "$SRC_DIR/vendor/twrp/build/tasks/kernel.mk" <<'PY'
-          import pathlib, sys
-          p = pathlib.Path(sys.argv[1])
-          txt = p.read_text()
-          old = """ifeq ($(NEEDS_KERNEL_COPY),true)
-          ifneq ($(TW_LOAD_VENDOR_MODULES),)
-          ifdef TARGET_PREBUILT_KERNEL
-          \t$(call twrp-depmod)
-          endif
-          endif
-          $(INSTALLED_KERNEL_TARGET): $(KERNEL_BIN)
-          \t$(transform-prebuilt-to-target)
-          endif"""
-          new = """ifeq ($(NEEDS_KERNEL_COPY),true)
-          $(INSTALLED_KERNEL_TARGET): $(KERNEL_BIN)
-          \t$(transform-prebuilt-to-target)
-          ifneq ($(TW_LOAD_VENDOR_MODULES),)
-          ifdef TARGET_PREBUILT_KERNEL
-          \t@if [ -x "$(DEPMOD)" ] && [ -n "$$(find $(TARGET_RECOVERY_ROOT_OUT)/vendor/lib/modules -name '*.ko' 2>/dev/null)" ]; then \\
-          \t\tmkdir -p $(TARGET_RECOVERY_ROOT_OUT)/vendor/lib/modules/1.1; \\
-          \t\t$(DEPMOD) -b $(TARGET_RECOVERY_ROOT_OUT)/vendor 1.1; \\
-          \tfi
-          endif
-          endif
-          endif"""
-          assert old in txt, "Expected kernel.mk block not found"
-          p.write_text(txt.replace(old, new, 1))
-          print("Patched vendor/twrp/build/tasks/kernel.mk successfully")
-          PY
-          fi
-
-          # Fix upstream TeamWin/android_bootable_recovery Android.mk and libtar/Android.mk referencing
-          # removed Android 12 *-ndk_platform libraries instead of Android 14 *-ndk / V4-ndk modules.
-          for mk in \
-            "$SRC_DIR/bootable/recovery/libtar/Android.mk" \
-            "$SRC_DIR/bootable/recovery/Android.mk"; do
-            if [ -f "$mk" ]; then
-              sed -i \
-                -e 's/android\.security\.apc-ndk_platform/android.security.apc-ndk/g' \
-                -e 's/android\.system\.keystore2-V1-ndk_platform/android.system.keystore2-V4-ndk/g' \
-                -e 's/android\.security\.authorization-ndk_platform/android.security.authorization-ndk/g' \
-                -e 's/android\.security\.maintenance-ndk_platform/android.security.maintenance-ndk/g' \
-                "$mk"
-              echo "Patched $mk:"
-              grep -nE 'apc-ndk|keystore2-V4-ndk|authorization-ndk|maintenance-ndk' "$mk" || true
-              if grep -q -- '-ndk_platform' "$mk"; then
-                echo "::error::Remaining -ndk_platform found in $mk"
-                grep -n -- '-ndk_platform' "$mk"
-                exit 1
-              fi
-            fi
-          done
+          # Apply verified upstream twrp-14.1 fixes (kernel.mk, libtar/recovery Android.mk, prebuilt/Android.mk,
+          # FDE removal + exact fstab /data match in partition*.cpp, AIDL GateKeeper + bounded keystore2 wait in vold).
+          chmod +x "$SRC_DIR/$DEVICE_PATH/scripts/patch_twrp_14.py"
+          python3 "$SRC_DIR/$DEVICE_PATH/scripts/patch_twrp_14.py" "$SRC_DIR"
 
           # Backport TeamWin/android_system_vold commit b45786cb9e (fscrypt union API)
           # required by bootable/recovery/libtar/{block,append,extract}.c on twrp-14.1.
@@ -258,8 +222,9 @@ jobs:
             if [ -f "$mb" ]; then chmod +x "$mb"; fi
           done
 
-          # Fail-fast preflight check (runs in <1s before hour-long compilation)
+          # Fail-fast preflight check (runs in <1s before compilation)
           echo "=== Preflight auto-checks ==="
+          python3 -m py_compile "$SRC_DIR/$DEVICE_PATH/scripts/patch_twrp_14.py" "$SRC_DIR/$DEVICE_PATH/scripts/patch_vold_fscrypt.py"
           test -x "$SRC_DIR/external/magisk-prebuilt/prebuilt/magiskboot_x86_64" || { echo "::error::magiskboot_x86_64 missing or not executable"; exit 1; }
           test "$(stat -c %s "$SRC_DIR/$DEVICE_PATH/prebuilt/vendor_boot.img")" -eq 67108864 || { echo "::error::prebuilt/vendor_boot.img unexpected size"; exit 1; }
           test "$(stat -c %s "$SRC_DIR/$DEVICE_PATH/prebuilt/dtb.img")" -eq 266395 || { echo "::error::prebuilt/dtb.img unexpected size"; exit 1; }
@@ -268,11 +233,35 @@ jobs:
           echo "7ce033d61dec26da96c45ae3a33e7a367e24c11d4e86a77b1a2d1d6010482f8f  $SRC_DIR/$DEVICE_PATH/prebuilt/keystore2_v36" | sha256sum -c -
           test -x "$SRC_DIR/$DEVICE_PATH/recovery/root/system/lib64/libc++_v36.so" || { echo "::error::libc++_v36.so not executable"; exit 1; }
           test -x "$SRC_DIR/$DEVICE_PATH/prebuilt/keystore2_v36" || { echo "::error::keystore2_v36 not executable"; exit 1; }
+          grep -q 'core_64_bit_only.mk' "$SRC_DIR/$DEVICE_PATH/twrp_beryl.mk" || { echo "::error::twrp_beryl.mk not switched to core_64_bit_only.mk"; exit 1; }
+          ! grep -q 'TARGET_2ND_ARCH' "$SRC_DIR/$DEVICE_PATH/BoardConfig.mk" || { echo "::error::BoardConfig.mk still sets TARGET_2ND_ARCH"; exit 1; }
+          grep -q 'android.hardware.gatekeeper-V1-ndk' "$SRC_DIR/$DEVICE_PATH/device.mk" || { echo "::error::device.mk missing AIDL gatekeeper module"; exit 1; }
           grep -q 'typedef union fscrypt_policy' "$SRC_DIR/system/vold/fscrypt_policy.h" || { echo "::error::system/vold missing fscrypt union patch"; exit 1; }
           grep -q 'fscrypt_policy_size' "$SRC_DIR/system/vold/fscrypt_policy.h" || { echo "::error::system/vold missing fscrypt_policy_size"; exit 1; }
           grep -q 'get_policy_descriptor' "$SRC_DIR/system/vold/fscrypt_policy.h" || { echo "::error::system/vold missing get_policy_descriptor"; exit 1; }
           ! grep -q 'isFsKeyringSupported' "$SRC_DIR/system/vold/fscrypt_policy.cpp" || { echo "::error::system/vold still references removed isFsKeyringSupported"; exit 1; }
-          ! grep -q $'^\t$(call twrp-depmod)' "$SRC_DIR/vendor/twrp/build/tasks/kernel.mk" || { echo "::error::kernel.mk still has unpatched twrp-depmod"; exit 1; }
+          grep -q 'lib_android_keymaster_keymint_utils' "$SRC_DIR/system/vold/Android.bp" || { echo "::error::system/vold/Android.bp missing lib_android_keymaster_keymint_utils"; exit 1; }
+          grep -q 'android.hardware.gatekeeper-V1-ndk' "$SRC_DIR/system/vold/Android.bp" || { echo "::error::system/vold/Android.bp missing android.hardware.gatekeeper-V1-ndk"; exit 1; }
+          grep -q 'AidlIGatekeeper' "$SRC_DIR/system/vold/Decrypt.cpp" || { echo "::error::system/vold/Decrypt.cpp missing AIDL GateKeeper support"; exit 1; }
+          grep -q 'Bounded keystore2 wait' "$SRC_DIR/system/vold/Keystore.cpp" || { echo "::error::system/vold/Keystore.cpp missing bounded keystore2 wait"; exit 1; }
+          ! grep -qF $'\t$(call twrp-depmod)' "$SRC_DIR/vendor/twrp/build/tasks/kernel.mk" || { echo "::error::kernel.mk still has unpatched twrp-depmod"; exit 1; }
+          for mk in \
+            "$SRC_DIR/bootable/recovery/Android.mk" \
+            "$SRC_DIR/bootable/recovery/libtar/Android.mk" \
+            "$SRC_DIR/bootable/recovery/prebuilt/Android.mk"; do
+            ! grep -q -- '-ndk_platform' "$mk" || { echo "::error::Remaining -ndk_platform in $mk"; exit 1; }
+          done
+          for sym in libasync_safe libboot_control_client libsysutils lib_android_keymaster_keymint_utils android.hardware.gatekeeper-V1-ndk; do
+            grep -q "$sym" "$SRC_DIR/bootable/recovery/libtar/Android.mk" || { echo "::error::libtar/Android.mk missing $sym"; exit 1; }
+          done
+          for sym in libasync_safe libsysutils lib_android_keymaster_keymint_utils android.hardware.gatekeeper-V1-ndk; do
+            grep -q "$sym" "$SRC_DIR/bootable/recovery/Android.mk" || { echo "::error::bootable/recovery/Android.mk missing $sym"; exit 1; }
+          done
+          for sym in 'TARGET_OUT_SYSTEM_EXT_EXECUTABLES)/hwservicemanager' 'keystore2-V4-ndk.so' 'keymint-V3-ndk.so' 'gatekeeper-V1-ndk.so' 'libboot_control_client.so'; do
+            grep -q "$sym" "$SRC_DIR/bootable/recovery/prebuilt/Android.mk" || { echo "::error::prebuilt/Android.mk missing $sym"; exit 1; }
+          done
+          ! grep -qE 'cryptfs_check_footer|cryptfs_get_password_type|cryptfs_check_passwd|delete_crypto_blk_dev|set_partition_data' \
+            "$SRC_DIR/bootable/recovery/partition.cpp" "$SRC_DIR/bootable/recovery/partitionmanager.cpp" || { echo "::error::partition*.cpp still calls removed FDE API"; exit 1; }
           bash -n "$SRC_DIR/$DEVICE_PATH/scripts/build_flashable_zip.sh"
           echo "All preflight auto-checks PASSED!"
 
@@ -309,7 +298,7 @@ jobs:
           df -h "$SRC_DIR"
 
           [[ "$BUILD_JOBS" =~ ^[1-9][0-9]*$ ]] || { echo "::error::BUILD_JOBS must be a positive integer"; exit 1; }
-          export _JAVA_OPTIONS="-Xmx6g"
+          export _JAVA_OPTIONS="-Xmx4g"
           export NINJA_STATUS="[%f/%t %e] "
 
           # Delete unused source artifacts from runner temp before peak link phase
@@ -321,6 +310,9 @@ jobs:
           renice -n 10 $$ >/dev/null 2>&1 || true
           ionice -c 2 -n 7 -p $$ >/dev/null 2>&1 || true
           mka -j"$BUILD_JOBS" adbd vendorbootimage 2>&1 | tee "$RUNNER_TEMP/build.log"
+          echo "Running relink catch-up pass to ensure all TARGET_RECOVERY_DEVICE_MODULES libraries are staged..."
+          rm -f "$OUT/recovery/root/relink_"*-timestamp
+          mka -j"$BUILD_JOBS" relink_libraries relink_binaries vendorbootimage 2>&1 | tee -a "$RUNNER_TEMP/build.log"
           echo "BUILD_SECONDS=$(( $(date +%s) - t0 ))" >> "$GITHUB_ENV"
 
           echo "=== Post-build resources ==="
@@ -343,9 +335,9 @@ jobs:
             exit 1
           fi
 
-          # Strict Header v4, lz4_legacy, DTB, bootconfig, AVB & API v36 prebuilts verification
+          # Strict Header v4, lz4_legacy, DTB, bootconfig, AVB, API v36 prebuilts & full ELF closure verification
           python3 - "$PRODUCT_OUT/vendor_boot.img" "$SRC_DIR/external/magisk-prebuilt/prebuilt/magiskboot_x86_64" <<'PY'
-          import hashlib, os, struct, subprocess, sys, tempfile
+          import hashlib, os, re, stat as pystat, struct, subprocess, sys, tempfile
           path, magiskboot = sys.argv[1], sys.argv[2]
           size = os.path.getsize(path)
           with open(path, "rb") as f:
@@ -393,11 +385,13 @@ jobs:
           assert "androidboot.selinux=permissive" in bc, "bootconfig missing selinux=permissive"
           assert footer == b"AVBf", f"Missing AVB footer: {footer!r}"
 
-          # Verify API v36 prebuilts inside decompressed recovery ramdisk cpio
+          # Verify API v36 prebuilts + full ELF DT_NEEDED closure inside decompressed recovery ramdisk cpio
           assert rec_frag is not None, "Missing recovery ramdisk fragment"
           with tempfile.TemporaryDirectory() as td:
               comp = os.path.join(td, "rec.lz4")
               dec = os.path.join(td, "rec.cpio")
+              root_dir = os.path.join(td, "root")
+              os.makedirs(root_dir, exist_ok=True)
               open(comp, "wb").write(rec_frag)
               subprocess.check_call([magiskboot, "decompress", comp, dec])
               data = open(dec, "rb").read()
@@ -407,21 +401,80 @@ jobs:
                   "system/lib64/libc++_v36.so": "b12efcb4f818cdae7b1e301b9a2fbbf3d2252ee05e6be549b891a3e3228cc225",
                   "system/bin/keystore2": "7ce033d61dec26da96c45ae3a33e7a367e24c11d4e86a77b1a2d1d6010482f8f",
               }
+              regular_files = set()
+              symlinks = {}
+              elf_paths = []
               while pos + 110 <= len(data) and data[pos:pos+6] == b"070701":
-                  ns = int(data[pos+94:pos+102], 16)
+                  mode = int(data[pos+14:pos+22], 16)
                   fs = int(data[pos+54:pos+62], 16)
-                  n = data[pos+110:pos+110+ns-1].decode("utf-8", errors="replace").removeprefix("./")
+                  ns = int(data[pos+94:pos+102], 16)
+                  n = data[pos+110:pos+110+ns-1].decode("utf-8", errors="replace").removeprefix("./").lstrip("/")
                   if n == "TRAILER!!!":
                       break
                   ds = (pos + 110 + ns + 3) & ~3
-                  if n in wanted:
-                      found[n] = hashlib.sha256(data[ds:ds+fs]).hexdigest()
+                  payload = data[ds:ds+fs]
+                  if pystat.S_ISLNK(mode):
+                      symlinks[n] = payload.decode("utf-8", errors="replace").rstrip("\x00")
+                  elif pystat.S_ISREG(mode):
+                      regular_files.add(n)
+                      if n in wanted:
+                          found[n] = hashlib.sha256(payload).hexdigest()
+                      if payload[:4] == b"\x7fELF":
+                          out_p = os.path.normpath(os.path.join(root_dir, n))
+                          if out_p.startswith(root_dir + os.sep):
+                              os.makedirs(os.path.dirname(out_p), exist_ok=True)
+                              open(out_p, "wb").write(payload)
+                              elf_paths.append((n, out_p))
                   pos = (ds + fs + 3) & ~3
+
               for k, exp in wanted.items():
                   got = found.get(k)
                   print(f"  ramdisk check {k}: {'OK' if got == exp else f'FAIL ({got})'}")
                   assert got == exp, f"Mismatch or missing {k}: got={got} expected={exp}"
-          print("ALL VENDOR_BOOT + API v36 CHECKS PASSED!")
+
+              def exists_in_ramdisk(p):
+                  seen = set()
+                  cur = p.lstrip("/")
+                  while cur in symlinks and cur not in seen:
+                      seen.add(cur)
+                      tgt = symlinks[cur]
+                      cur = tgt.lstrip("/") if tgt.startswith("/") else os.path.normpath(os.path.join(os.path.dirname(cur), tgt))
+                  return cur in regular_files
+
+              assert exists_in_ramdisk("system/bin/linker64"), "Missing /system/bin/linker64 in recovery ramdisk!"
+              assert exists_in_ramdisk("system/bin/hwservicemanager"), "Missing /system/bin/hwservicemanager in recovery ramdisk!"
+              print("  ramdisk check linker64 & hwservicemanager: OK")
+
+              sonames_by_dir = {"system/lib64": set(), "vendor/lib64": set(), "odm/lib64": set()}
+              needed_by_elf = {}
+              for rel_p, disk_p in elf_paths:
+                  out = subprocess.check_output(["readelf", "-d", disk_p], text=True, stderr=subprocess.DEVNULL)
+                  needs = re.findall(r"\(NEEDED\)\s+Shared library:\s+\[([^\]]+)\]", out)
+                  sonames = re.findall(r"\(SONAME\)\s+Library soname:\s+\[([^\]]+)\]", out)
+                  needed_by_elf[rel_p] = needs
+                  for libdir in sonames_by_dir:
+                      if rel_p.startswith(libdir + "/") and "/" not in rel_p[len(libdir) + 1:]:
+                          sonames_by_dir[libdir].update(sonames)
+                          sonames_by_dir[libdir].add(os.path.basename(rel_p))
+
+              for rel_s in symlinks:
+                  if exists_in_ramdisk(rel_s):
+                      for libdir in sonames_by_dir:
+                          if rel_s.startswith(libdir + "/") and "/" not in rel_s[len(libdir) + 1:]:
+                              sonames_by_dir[libdir].add(os.path.basename(rel_s))
+
+              search_all = sonames_by_dir["system/lib64"] | sonames_by_dir["vendor/lib64"] | sonames_by_dir["odm/lib64"]
+              missing_deps = []
+              for rel_p, needs in sorted(needed_by_elf.items()):
+                  for lib in needs:
+                      if lib not in search_all and not exists_in_ramdisk(f"system/lib64/bootstrap/{lib}"):
+                          missing_deps.append((rel_p, lib))
+
+              print(f"  ELF closure checked: {len(elf_paths)} ELFs in ramdisk, missing_deps={len(missing_deps)}")
+              for rel_p, lib in missing_deps:
+                  print(f"    MISSING {lib} required by {rel_p}")
+              assert not missing_deps, f"Recovery ramdisk has {len(missing_deps)} unresolved ELF DT_NEEDED dependencies!"
+          print("ALL VENDOR_BOOT + API v36 + ELF CLOSURE CHECKS PASSED!")
           PY
 
           # Output 1: standalone vendor_boot image (.img)
