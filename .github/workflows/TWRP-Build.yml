@@ -235,6 +235,7 @@ jobs:
           test -x "$SRC_DIR/$DEVICE_PATH/prebuilt/keystore2_v36" || { echo "::error::keystore2_v36 not executable"; exit 1; }
           grep -q 'core_64_bit_only.mk' "$SRC_DIR/$DEVICE_PATH/twrp_beryl.mk" || { echo "::error::twrp_beryl.mk not switched to core_64_bit_only.mk"; exit 1; }
           ! grep -q 'TARGET_2ND_ARCH' "$SRC_DIR/$DEVICE_PATH/BoardConfig.mk" || { echo "::error::BoardConfig.mk still sets TARGET_2ND_ARCH"; exit 1; }
+          grep -q '^BOARD_RECOVERY_IMAGE_PREPARE = ' "$SRC_DIR/$DEVICE_PATH/BoardConfig.mk" || { echo "::error::BOARD_RECOVERY_IMAGE_PREPARE must use deferred '=' assignment"; exit 1; }
           grep -q 'android.hardware.gatekeeper-V1-ndk' "$SRC_DIR/$DEVICE_PATH/device.mk" || { echo "::error::device.mk missing AIDL gatekeeper module"; exit 1; }
           grep -q 'typedef union fscrypt_policy' "$SRC_DIR/system/vold/fscrypt_policy.h" || { echo "::error::system/vold missing fscrypt union patch"; exit 1; }
           grep -q 'fscrypt_policy_size' "$SRC_DIR/system/vold/fscrypt_policy.h" || { echo "::error::system/vold missing fscrypt_policy_size"; exit 1; }
@@ -311,7 +312,10 @@ jobs:
           ionice -c 2 -n 7 -p $$ >/dev/null 2>&1 || true
           mka -j"$BUILD_JOBS" adbd vendorbootimage 2>&1 | tee "$RUNNER_TEMP/build.log"
           echo "Running relink catch-up pass to ensure all TARGET_RECOVERY_DEVICE_MODULES libraries are staged..."
-          rm -f "$OUT/recovery/root/relink_"*-timestamp
+          rm -f "$OUT/recovery/root/relink_"*-timestamp \
+                "$OUT/obj/FAKE/relink_libraries_intermediates/"*-timestamp \
+                "$OUT/obj/FAKE/relink_binaries_intermediates/"*-timestamp \
+                "$OUT/obj/PACKAGING/recovery_intermediates/ramdisk_files-timestamp"
           mka -j"$BUILD_JOBS" relink_libraries relink_binaries vendorbootimage 2>&1 | tee -a "$RUNNER_TEMP/build.log"
           echo "BUILD_SECONDS=$(( $(date +%s) - t0 ))" >> "$GITHUB_ENV"
 

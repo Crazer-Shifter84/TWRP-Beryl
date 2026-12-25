@@ -25,11 +25,11 @@ VENDOR_BOOT_STOCK ?= $(DEVICE_PATH)/prebuilt/vendor_boot.img
 VENDOR_BOOT_PATCH_DIR := $(PRODUCT_OUT)/vendor_boot_patch
 
 # Prefer native 64-bit magiskboot in TWRP's external/magisk-prebuilt
-MAGISKBOOT ?= $(PWD)/external/magisk-prebuilt/prebuilt/magiskboot_x86_64
+MAGISKBOOT ?= $(abspath external/magisk-prebuilt/prebuilt/magiskboot_x86_64)
 ifeq ($(wildcard $(MAGISKBOOT)),)
-    MAGISKBOOT := $(PWD)/external/magisk-prebuilt/prebuilt/magiskboot_x86
+    MAGISKBOOT := $(abspath external/magisk-prebuilt/prebuilt/magiskboot_x86)
     ifeq ($(wildcard $(MAGISKBOOT)),)
-        MAGISKBOOT := $(PWD)/vendor/recovery/tools/magiskboot
+        MAGISKBOOT := $(abspath vendor/recovery/tools/magiskboot)
         ifeq ($(wildcard $(MAGISKBOOT)),)
             MAGISKBOOT := magiskboot
         endif

@@ -150,9 +150,11 @@ TARGET_SYSTEM_PROP += $(DEVICE_PATH)/system.prop
 # Custom vendor_boot Header v4 repacking
 BOARD_CUSTOM_BOOTIMG_MK := $(DEVICE_PATH)/custom_bootimg.mk
 
-# Inject API 36 keystore2 (required for HyperOS 3 / keystore2 v4 decryption) before ramdisk packing
-BOARD_RECOVERY_IMAGE_PREPARE := \
-    cp -f $(DEVICE_PATH)/prebuilt/keystore2_v36 $(TARGET_RECOVERY_ROOT_OUT)/system/bin/keystore2 && \
+# Inject API 36 keystore2 (required for HyperOS 3 / keystore2 v4 decryption) before ramdisk packing.
+# Deferred '=' is required because TARGET_RECOVERY_ROOT_OUT is not defined while parsing BoardConfig.mk.
+BOARD_RECOVERY_IMAGE_PREPARE = \
+    mkdir -p $(TARGET_RECOVERY_ROOT_OUT)/system/bin && \
+    cp -f device/xiaomi/beryl/prebuilt/keystore2_v36 $(TARGET_RECOVERY_ROOT_OUT)/system/bin/keystore2 && \
     chmod 0755 $(TARGET_RECOVERY_ROOT_OUT)/system/bin/keystore2
 
 # Anti-rollback bypass
