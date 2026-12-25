@@ -64,7 +64,7 @@ This pure TWRP 14.1 port keeps the exact working ramdisk, TEE/KeyMint/Gatekeeper
 ### Option 1: GitHub Actions (Recommended)
 1. Push this branch to GitHub.
 2. Open the **Actions** tab → **TWRP [INITIAL BUILD-READY TO TEST] 14.1** → **Run workflow**.
-3. Defaults (`twrp-14.1`, `ap2a`, `eng`, `16` GB disk swap + 4 GB zram, `-j4`) produce **1 IMG + 2 ZIPs**:
+3. Defaults (`twrp-14.1`, `ap2a`, `eng`, `20` GB disk swap + 2 GB zram, `-j3`) produce **1 IMG + 2 ZIPs**:
    - `TWRP-3.7.1_14-UNOFFICIAL-beryl-YYYYMMDD.img` (`vendor_boot.img`)
    - `TWRP-3.7.1_14-UNOFFICIAL-beryl-YYYYMMDD.zip` (recovery-flashable installer; flashes both A/B slots)
    - `TWRP-3.7.1_14-UNOFFICIAL-beryl-fastboot-YYYYMMDD.zip` (PC fastboot & fastbootd toolkit with active-slot, both-slots, and ramdisk-only scripts + `lz4_legacy`-compressed `vendor_ramdisk_recovery.cpio`)

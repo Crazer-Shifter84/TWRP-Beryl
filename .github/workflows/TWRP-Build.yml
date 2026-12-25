@@ -31,12 +31,12 @@ on:
         description: 'Disk swap size in GB (0 to disable disk swapfile)'
         required: true
         type: string
-        default: '16'
+        default: '20'
       BUILD_JOBS:
-        description: 'Parallel ninja jobs (4 recommended with zram + swap on 4-vCPU 16GB runners)'
+        description: 'Parallel ninja jobs (3 leaves headroom for Runner.Worker on 4-vCPU 16GB runners)'
         required: true
         type: string
-        default: '4'
+        default: '3'
       PUBLISH_RELEASE:
         description: 'Publish a GitHub Release (otherwise upload workflow artifact only)'
         required: true
@@ -84,6 +84,9 @@ jobs:
 
           [[ "$SWAP_SIZE_GB" =~ ^[0-9]+$ ]] || { echo "::error::SWAP_SIZE_GB must be a whole number"; exit 1; }
 
+          # Protect GitHub Actions runner processes from OOM kill during peak linking
+          pgrep -f 'Runner\.(Listener|Worker)' | xargs -r -I{} sudo sh -c 'echo -500 > /proc/{}/oom_score_adj' 2>/dev/null || true
+
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
             /opt/hostedtoolcache /usr/share/swift /usr/local/share/powershell \
             /usr/local/share/chromium /usr/local/share/boost /opt/az /opt/microsoft \
@@ -100,7 +103,7 @@ jobs:
           {
             if sudo modprobe zram 2>/dev/null && [ -b /dev/zram0 ]; then
               echo lz4 | sudo tee /sys/block/zram0/comp_algorithm > /dev/null 2>&1 || true
-              echo 4G | sudo tee /sys/block/zram0/disksize > /dev/null
+              echo 2G | sudo tee /sys/block/zram0/disksize > /dev/null
               sudo mkswap /dev/zram0 > /dev/null
               sudo swapon -p 100 /dev/zram0
             fi
@@ -299,7 +302,7 @@ jobs:
           df -h "$SRC_DIR"
 
           [[ "$BUILD_JOBS" =~ ^[1-9][0-9]*$ ]] || { echo "::error::BUILD_JOBS must be a positive integer"; exit 1; }
-          export _JAVA_OPTIONS="-Xmx4g"
+          export _JAVA_OPTIONS="-Xmx3g"
           export NINJA_STATUS="[%f/%t %e] "
 
           # Delete unused source artifacts from runner temp before peak link phase
@@ -307,9 +310,10 @@ jobs:
 
           touch "$RUNNER_TEMP/build.start"
           t0=$(date +%s)
-          echo "Starting mka -j${BUILD_JOBS} adbd vendorbootimage (renice/ionice enabled)..."
+          echo "Starting mka -j${BUILD_JOBS} adbd vendorbootimage (renice/ionice/oom_score_adj enabled)..."
           renice -n 10 $$ >/dev/null 2>&1 || true
           ionice -c 2 -n 7 -p $$ >/dev/null 2>&1 || true
+          echo 200 | sudo tee /proc/$$/oom_score_adj >/dev/null 2>&1 || true
           mka -j"$BUILD_JOBS" adbd vendorbootimage 2>&1 | tee "$RUNNER_TEMP/build.log"
           echo "Running relink catch-up pass to ensure all TARGET_RECOVERY_DEVICE_MODULES libraries are staged..."
           rm -f "$OUT/recovery/root/relink_"*-timestamp \
