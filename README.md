@@ -89,6 +89,8 @@ for mk in bootable/recovery/libtar/Android.mk bootable/recovery/Android.mk; do
     -e 's/android\.security\.maintenance-ndk_platform/android.security.maintenance-ndk/g' \
     "$mk"
 done
+# Fix upstream twrp-14.1 system/vold missing fscrypt union API (commit b45786cb9e)
+python3 device/xiaomi/beryl/scripts/patch_vold_fscrypt.py system/vold
 # Also apply the vendor/twrp/build/tasks/kernel.mk:594 fix from .github/workflows/TWRP-Build.yml
 chmod +x external/magisk-prebuilt/prebuilt/magiskboot_x86_64
 

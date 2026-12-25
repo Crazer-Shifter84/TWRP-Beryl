@@ -244,6 +244,13 @@ jobs:
             fi
           done
 
+          # Backport TeamWin/android_system_vold commit b45786cb9e (fscrypt union API)
+          # required by bootable/recovery/libtar/{block,append,extract}.c on twrp-14.1.
+          if [ -d "$SRC_DIR/system/vold" ]; then
+            chmod +x "$SRC_DIR/$DEVICE_PATH/scripts/patch_vold_fscrypt.py"
+            python3 "$SRC_DIR/$DEVICE_PATH/scripts/patch_vold_fscrypt.py" "$SRC_DIR/system/vold"
+          fi
+
           # Ensure 64-bit magiskboot in external/magisk-prebuilt is executable
           for mb in \
             "$SRC_DIR/external/magisk-prebuilt/prebuilt/magiskboot_x86_64" \
