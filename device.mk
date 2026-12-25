@@ -99,8 +99,11 @@ TARGET_RECOVERY_DEVICE_MODULES += \
     android.hardware.keymaster@4.1 \
     android.hardware.security.keymint-V3-ndk \
     android.hardware.security.rkp-V3-ndk \
+    android.hardware.confirmationui-V1-ndk \
     android.hardware.gatekeeper-V1-ndk \
     android.hardware.fastboot-V1-ndk \
+    android.security.aaid_aidl-cpp \
+    android.system.suspend-V1-ndk \
     lib_android_keymaster_keymint_utils \
     libboot_control_client \
     libcppcose_rkp \
@@ -117,8 +120,11 @@ TW_RECOVERY_ADDITIONAL_RELINK_LIBRARY_FILES += \
     $(TARGET_OUT_SHARED_LIBRARIES)/android.hardware.keymaster@4.1.so \
     $(TARGET_OUT_SHARED_LIBRARIES)/android.hardware.security.keymint-V3-ndk.so \
     $(TARGET_OUT_SHARED_LIBRARIES)/android.hardware.security.rkp-V3-ndk.so \
+    $(TARGET_OUT_SHARED_LIBRARIES)/android.hardware.confirmationui-V1-ndk.so \
     $(TARGET_OUT_SHARED_LIBRARIES)/android.hardware.gatekeeper-V1-ndk.so \
     $(TARGET_OUT_SHARED_LIBRARIES)/android.hardware.fastboot-V1-ndk.so \
+    $(TARGET_OUT_SHARED_LIBRARIES)/android.security.aaid_aidl-cpp.so \
+    $(TARGET_OUT_SHARED_LIBRARIES)/android.system.suspend-V1-ndk.so \
     $(TARGET_OUT_SHARED_LIBRARIES)/lib_android_keymaster_keymint_utils.so \
     $(TARGET_OUT_SHARED_LIBRARIES)/libboot_control_client.so \
     $(TARGET_OUT_SHARED_LIBRARIES)/libcppcose_rkp.so \
