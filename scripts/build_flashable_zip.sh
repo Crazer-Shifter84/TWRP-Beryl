@@ -166,16 +166,17 @@ src, dst = sys.argv[1], sys.argv[2]
 with open(src, "rb") as f:
     hdr = f.read(4096)
     if hdr[:8] != b"VNDRBOOT":
-        sys.exit(0)
+        sys.exit(f"Error: {src} is not a VNDRBOOT image")
     ver, page_size, _, _, vr_size = struct.unpack_from("<IIIII", hdr, 8)
     if ver != 4:
-        sys.exit(0)
+        sys.exit(f"Error: expected vendor_boot header v4, got v{ver}")
     header_size, dtb_size, _ = struct.unpack_from("<IIQ", hdr, 2096)
     _, rt_num, rt_ent, _ = struct.unpack_from("<IIII", hdr, 2112)
     def align(x): return (x + page_size - 1) // page_size * page_size
     o_ramdisk = align(header_size)
     o_tbl = o_ramdisk + align(vr_size) + align(dtb_size)
     f.seek(o_tbl)
+    extracted = False
     for _ in range(rt_num):
         ent = f.read(rt_ent)
         sz, off, typ = struct.unpack_from("<III", ent, 0)
@@ -187,17 +188,24 @@ with open(src, "rb") as f:
             with open(dst, "wb") as out:
                 out.write(frag)
             print(f"Extracted compressed recovery fragment '{name}' ({sz} bytes, lz4_legacy)")
+            extracted = True
             break
+    if not extracted:
+        sys.exit("Error: recovery ramdisk fragment not found in vendor_boot.img")
 PY
 
 cat > "$TMP_FB/flash-whole-image.sh" << 'EOF'
 #!/bin/sh
 set -e
+if [ ! -f vendor_boot.img ]; then
+  echo "Error: vendor_boot.img not found in current directory."
+  exit 1
+fi
 echo "WARNING: HyperOS 3 (Android 16) firmware ONLY. Do NOT flash on HyperOS 1/2."
 echo "Reboot your device to bootloader (fastboot) mode first."
 echo "This flashes vendor_boot.img to the active vendor_boot slot."
 echo "Press CTRL-C to abort or ENTER to continue..."
-read -r
+read -r dummy
 fastboot devices
 fastboot flash vendor_boot vendor_boot.img
 fastboot reboot recovery
@@ -207,6 +215,10 @@ chmod 0755 "$TMP_FB/flash-whole-image.sh"
 
 cat > "$TMP_FB/flash-whole-image.bat" << 'EOF'
 @echo off
+if not exist vendor_boot.img (
+  echo Error: vendor_boot.img not found in current directory.
+  exit /b 1
+)
 echo WARNING: HyperOS 3 (Android 16) firmware ONLY. Do NOT flash on HyperOS 1/2.
 echo Reboot your device to bootloader (fastboot) mode first.
 echo This flashes vendor_boot.img to the active vendor_boot slot.
@@ -220,11 +232,15 @@ EOF
 cat > "$TMP_FB/flash-both-slots.sh" << 'EOF'
 #!/bin/sh
 set -e
+if [ ! -f vendor_boot.img ]; then
+  echo "Error: vendor_boot.img not found in current directory."
+  exit 1
+fi
 echo "WARNING: HyperOS 3 (Android 16) firmware ONLY. Do NOT flash on HyperOS 1/2."
 echo "Reboot your device to bootloader (fastboot) mode first."
 echo "This flashes vendor_boot.img to BOTH vendor_boot_a and vendor_boot_b."
 echo "Press CTRL-C to abort or ENTER to continue..."
-read -r
+read -r dummy
 fastboot devices
 fastboot flash vendor_boot_a vendor_boot.img
 fastboot flash vendor_boot_b vendor_boot.img
@@ -235,6 +251,10 @@ chmod 0755 "$TMP_FB/flash-both-slots.sh"
 
 cat > "$TMP_FB/flash-both-slots.bat" << 'EOF'
 @echo off
+if not exist vendor_boot.img (
+  echo Error: vendor_boot.img not found in current directory.
+  exit /b 1
+)
 echo WARNING: HyperOS 3 (Android 16) firmware ONLY. Do NOT flash on HyperOS 1/2.
 echo Reboot your device to bootloader (fastboot) mode first.
 echo This flashes vendor_boot.img to BOTH vendor_boot_a and vendor_boot_b.
@@ -256,7 +276,7 @@ fi
 echo "Reboot your device to fastbootd mode first (fastboot reboot fastboot)."
 echo "This flashes vendor_ramdisk_recovery.cpio to vendor_boot:recovery."
 echo "Press CTRL-C to abort or ENTER to continue..."
-read -r
+read -r dummy
 fastboot devices
 fastboot flash vendor_boot:recovery vendor_ramdisk_recovery.cpio
 fastboot reboot recovery

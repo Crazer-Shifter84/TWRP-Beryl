@@ -258,6 +258,24 @@ jobs:
             if [ -f "$mb" ]; then chmod +x "$mb"; fi
           done
 
+          # Fail-fast preflight check (runs in <1s before hour-long compilation)
+          echo "=== Preflight auto-checks ==="
+          test -x "$SRC_DIR/external/magisk-prebuilt/prebuilt/magiskboot_x86_64" || { echo "::error::magiskboot_x86_64 missing or not executable"; exit 1; }
+          test "$(stat -c %s "$SRC_DIR/$DEVICE_PATH/prebuilt/vendor_boot.img")" -eq 67108864 || { echo "::error::prebuilt/vendor_boot.img unexpected size"; exit 1; }
+          test "$(stat -c %s "$SRC_DIR/$DEVICE_PATH/prebuilt/dtb.img")" -eq 266395 || { echo "::error::prebuilt/dtb.img unexpected size"; exit 1; }
+          test -s "$SRC_DIR/$DEVICE_PATH/prebuilt/kernel" || { echo "::error::prebuilt/kernel missing or empty"; exit 1; }
+          echo "b12efcb4f818cdae7b1e301b9a2fbbf3d2252ee05e6be549b891a3e3228cc225  $SRC_DIR/$DEVICE_PATH/recovery/root/system/lib64/libc++_v36.so" | sha256sum -c -
+          echo "7ce033d61dec26da96c45ae3a33e7a367e24c11d4e86a77b1a2d1d6010482f8f  $SRC_DIR/$DEVICE_PATH/prebuilt/keystore2_v36" | sha256sum -c -
+          test -x "$SRC_DIR/$DEVICE_PATH/recovery/root/system/lib64/libc++_v36.so" || { echo "::error::libc++_v36.so not executable"; exit 1; }
+          test -x "$SRC_DIR/$DEVICE_PATH/prebuilt/keystore2_v36" || { echo "::error::keystore2_v36 not executable"; exit 1; }
+          grep -q 'typedef union fscrypt_policy' "$SRC_DIR/system/vold/fscrypt_policy.h" || { echo "::error::system/vold missing fscrypt union patch"; exit 1; }
+          grep -q 'fscrypt_policy_size' "$SRC_DIR/system/vold/fscrypt_policy.h" || { echo "::error::system/vold missing fscrypt_policy_size"; exit 1; }
+          grep -q 'get_policy_descriptor' "$SRC_DIR/system/vold/fscrypt_policy.h" || { echo "::error::system/vold missing get_policy_descriptor"; exit 1; }
+          ! grep -q 'isFsKeyringSupported' "$SRC_DIR/system/vold/fscrypt_policy.cpp" || { echo "::error::system/vold still references removed isFsKeyringSupported"; exit 1; }
+          ! grep -q $'^\t$(call twrp-depmod)' "$SRC_DIR/vendor/twrp/build/tasks/kernel.mk" || { echo "::error::kernel.mk still has unpatched twrp-depmod"; exit 1; }
+          bash -n "$SRC_DIR/$DEVICE_PATH/scripts/build_flashable_zip.sh"
+          echo "All preflight auto-checks PASSED!"
+
       - name: Build TWRP vendor_boot
         run: |
           set -o pipefail
@@ -392,7 +410,7 @@ jobs:
               while pos + 110 <= len(data) and data[pos:pos+6] == b"070701":
                   ns = int(data[pos+94:pos+102], 16)
                   fs = int(data[pos+54:pos+62], 16)
-                  n = data[pos+110:pos+110+ns-1].decode("utf-8", errors="replace")
+                  n = data[pos+110:pos+110+ns-1].decode("utf-8", errors="replace").removeprefix("./")
                   if n == "TRAILER!!!":
                       break
                   ds = (pos + 110 + ns + 3) & ~3
