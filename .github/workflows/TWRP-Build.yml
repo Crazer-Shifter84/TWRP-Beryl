@@ -239,6 +239,10 @@ jobs:
           grep -q 'core_64_bit_only.mk' "$SRC_DIR/$DEVICE_PATH/twrp_beryl.mk" || { echo "::error::twrp_beryl.mk not switched to core_64_bit_only.mk"; exit 1; }
           ! grep -q 'TARGET_2ND_ARCH' "$SRC_DIR/$DEVICE_PATH/BoardConfig.mk" || { echo "::error::BoardConfig.mk still sets TARGET_2ND_ARCH"; exit 1; }
           grep -q '^BOARD_RECOVERY_IMAGE_PREPARE = ' "$SRC_DIR/$DEVICE_PATH/BoardConfig.mk" || { echo "::error::BOARD_RECOVERY_IMAGE_PREPARE must use deferred '=' assignment"; exit 1; }
+          grep -q 'system/bin/bootstrap/linker64' "$SRC_DIR/$DEVICE_PATH/BoardConfig.mk" || { echo "::error::BoardConfig.mk missing bootstrap/linker64 symlink"; exit 1; }
+          grep -q '^TW_EXCLUDE_NANO := true' "$SRC_DIR/$DEVICE_PATH/BoardConfig.mk" || { echo "::error::BoardConfig.mk missing TW_EXCLUDE_NANO := true"; exit 1; }
+          grep -q '^TW_EXCLUDE_BASH := true' "$SRC_DIR/$DEVICE_PATH/BoardConfig.mk" || { echo "::error::BoardConfig.mk missing TW_EXCLUDE_BASH := true"; exit 1; }
+          ! grep -q 'androidboot.selinux=permissive' "$SRC_DIR/$DEVICE_PATH/custom_bootimg.mk" || { echo "::error::custom_bootimg.mk must preserve stock bootconfig"; exit 1; }
           grep -q 'android.hardware.gatekeeper-V1-ndk' "$SRC_DIR/$DEVICE_PATH/device.mk" || { echo "::error::device.mk missing AIDL gatekeeper module"; exit 1; }
           grep -q 'typedef union fscrypt_policy' "$SRC_DIR/system/vold/fscrypt_policy.h" || { echo "::error::system/vold missing fscrypt union patch"; exit 1; }
           grep -q 'fscrypt_policy_size' "$SRC_DIR/system/vold/fscrypt_policy.h" || { echo "::error::system/vold missing fscrypt_policy_size"; exit 1; }
@@ -394,10 +398,10 @@ jobs:
           assert entries[0][4] == "02214c18", f"entry[0] not lz4_legacy: {entries[0][4]}"
           assert entries[1][4] == "02214c18", f"entry[1] not lz4_legacy: {entries[1][4]}"
           assert entries[1][3] > 1024 * 1024, f"entry[1] recovery ramdisk too small: {entries[1][3]}"
-          assert "androidboot.selinux=permissive" in bc, "bootconfig missing selinux=permissive"
+          assert bc_size == 94 and "androidboot.selinux=permissive" not in bc, f"Unexpected bootconfig ({bc_size}B): {bc!r}"
           assert footer == b"AVBf", f"Missing AVB footer: {footer!r}"
 
-          # Verify API v36 prebuilts + full ELF DT_NEEDED closure inside decompressed recovery ramdisk cpio
+          # Verify API v36 prebuilts + full ELF PT_INTERP & DT_NEEDED closure inside decompressed recovery ramdisk cpio
           assert rec_frag is not None, "Missing recovery ramdisk fragment"
           with tempfile.TemporaryDirectory() as td:
               comp = os.path.join(td, "rec.lz4")
@@ -454,12 +458,19 @@ jobs:
                   return cur in regular_files
 
               assert exists_in_ramdisk("system/bin/linker64"), "Missing /system/bin/linker64 in recovery ramdisk!"
+              assert exists_in_ramdisk("system/bin/bootstrap/linker64"), "Missing /system/bin/bootstrap/linker64 in recovery ramdisk!"
               assert exists_in_ramdisk("system/bin/hwservicemanager"), "Missing /system/bin/hwservicemanager in recovery ramdisk!"
-              print("  ramdisk check linker64 & hwservicemanager: OK")
+              assert exists_in_ramdisk("system/bin/servicemanager"), "Missing /system/bin/servicemanager in recovery ramdisk!"
+              print("  ramdisk check linker64, bootstrap/linker64, servicemanager & hwservicemanager: OK")
 
               sonames_by_dir = {"system/lib64": set(), "vendor/lib64": set(), "odm/lib64": set()}
               needed_by_elf = {}
+              missing_interps = []
               for rel_p, disk_p in elf_paths:
+                  ph = subprocess.check_output(["readelf", "-l", disk_p], text=True, stderr=subprocess.DEVNULL)
+                  for interp in re.findall(r"Requesting program interpreter:\s+([^\]]+)\]", ph):
+                      if not exists_in_ramdisk(interp.strip()):
+                          missing_interps.append((rel_p, interp.strip()))
                   out = subprocess.check_output(["readelf", "-d", disk_p], text=True, stderr=subprocess.DEVNULL)
                   needs = re.findall(r"\(NEEDED\)\s+Shared library:\s+\[([^\]]+)\]", out)
                   sonames = re.findall(r"\(SONAME\)\s+Library soname:\s+\[([^\]]+)\]", out)
@@ -468,6 +479,11 @@ jobs:
                       if rel_p.startswith(libdir + "/") and "/" not in rel_p[len(libdir) + 1:]:
                           sonames_by_dir[libdir].update(sonames)
                           sonames_by_dir[libdir].add(os.path.basename(rel_p))
+
+              print(f"  PT_INTERP closure checked: {len(elf_paths)} ELFs, missing_interps={len(missing_interps)}")
+              for rel_p, interp in missing_interps:
+                  print(f"    MISSING INTERP {interp} required by {rel_p}")
+              assert not missing_interps, f"Recovery ramdisk has {len(missing_interps)} unresolved ELF PT_INTERP paths!"
 
               for rel_s in symlinks:
                   if exists_in_ramdisk(rel_s):
@@ -486,7 +502,7 @@ jobs:
               for rel_p, lib in missing_deps:
                   print(f"    MISSING {lib} required by {rel_p}")
               assert not missing_deps, f"Recovery ramdisk has {len(missing_deps)} unresolved ELF DT_NEEDED dependencies!"
-          print("ALL VENDOR_BOOT + API v36 + ELF CLOSURE CHECKS PASSED!")
+          print("ALL VENDOR_BOOT + API v36 + PT_INTERP + ELF CLOSURE CHECKS PASSED!")
           PY
 
           # Output 1: standalone vendor_boot image (.img)

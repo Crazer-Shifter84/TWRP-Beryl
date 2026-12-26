@@ -150,10 +150,13 @@ TARGET_SYSTEM_PROP += $(DEVICE_PATH)/system.prop
 # Custom vendor_boot Header v4 repacking
 BOARD_CUSTOM_BOOTIMG_MK := $(DEVICE_PATH)/custom_bootimg.mk
 
-# Inject API 36 keystore2 (required for HyperOS 3 / keystore2 v4 decryption) before ramdisk packing.
+# Inject API 36 keystore2 (required for HyperOS 3 / keystore2 v4 decryption) and
+# create /system/bin/bootstrap/linker64 symlink required by TWRP 14.1
+# servicemanager & hwservicemanager PT_INTERP (missing in TeamWin etc/init.rc).
 # Deferred '=' is required because TARGET_RECOVERY_ROOT_OUT is not defined while parsing BoardConfig.mk.
 BOARD_RECOVERY_IMAGE_PREPARE = \
-    mkdir -p $(TARGET_RECOVERY_ROOT_OUT)/system/bin && \
+    mkdir -p $(TARGET_RECOVERY_ROOT_OUT)/system/bin/bootstrap && \
+    ln -sf /system/bin/linker64 $(TARGET_RECOVERY_ROOT_OUT)/system/bin/bootstrap/linker64 && \
     cp -f device/xiaomi/beryl/prebuilt/keystore2_v36 $(TARGET_RECOVERY_ROOT_OUT)/system/bin/keystore2 && \
     chmod 0755 $(TARGET_RECOVERY_ROOT_OUT)/system/bin/keystore2
 
@@ -205,6 +208,8 @@ TW_INCLUDE_REPACKTOOLS := false
 TW_EXCLUDE_APEX := true
 TW_EXCLUDE_PYTHON := true
 TW_EXCLUDE_TWRPAPP := true
+TW_EXCLUDE_NANO := true
+TW_EXCLUDE_BASH := true
 TARGET_USES_MKE2FS := true
 TW_INCLUDE_NTFS_3G := false
 TW_USE_TOOLBOX := true

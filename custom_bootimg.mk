@@ -42,6 +42,9 @@ $(INSTALLED_VENDOR_BOOTIMAGE_TARGET): $(recovery_uncompressed_ramdisk) $(VENDOR_
 		echo "error: missing stock vendor_boot at $(VENDOR_BOOT_STOCK)"; \
 		exit 1; \
 	fi
+# Preserve stock HyperOS 3 bootconfig byte-for-byte: vendor_boot bootconfig
+# also feeds normal OS boot, and init.recovery.mt6855.rc already sets
+# /sys/fs/selinux/enforce to 0 during on early-init (matching working OrangeFox).
 	@MAGISKBOOT_BIN="$$(command -v "$(MAGISKBOOT)" || true)"; \
 	if [ -z "$$MAGISKBOOT_BIN" ] || [ ! -x "$$MAGISKBOOT_BIN" ]; then \
 		echo "error: magiskboot not found or not executable: $(MAGISKBOOT)"; \
@@ -52,10 +55,6 @@ $(INSTALLED_VENDOR_BOOTIMAGE_TARGET): $(recovery_uncompressed_ramdisk) $(VENDOR_
 	mkdir -p "$(VENDOR_BOOT_PATCH_DIR)"; \
 	cp -f "$(VENDOR_BOOT_STOCK)" "$(VENDOR_BOOT_PATCH_DIR)/stock.img"; \
 	(cd "$(VENDOR_BOOT_PATCH_DIR)" && "$$MAGISKBOOT_BIN" unpack -n stock.img); \
-	if [ -f "$(VENDOR_BOOT_PATCH_DIR)/bootconfig" ]; then \
-		sed -i 's/androidboot.selinux=enforcing/androidboot.selinux=permissive/g' "$(VENDOR_BOOT_PATCH_DIR)/bootconfig"; \
-		grep -q "androidboot.selinux=permissive" "$(VENDOR_BOOT_PATCH_DIR)/bootconfig" || echo "androidboot.selinux=permissive" >> "$(VENDOR_BOOT_PATCH_DIR)/bootconfig"; \
-	fi; \
 	if [ -f "$(VENDOR_BOOT_PATCH_DIR)/vendor_ramdisk/recovery.cpio" ]; then \
 		TARGET_CPIO="$(VENDOR_BOOT_PATCH_DIR)/vendor_ramdisk/recovery.cpio"; \
 	elif [ -f "$(VENDOR_BOOT_PATCH_DIR)/vendor_ramdisk_recovery.cpio" ]; then \
