@@ -266,6 +266,10 @@ jobs:
           done
           ! grep -qE 'cryptfs_check_footer|cryptfs_get_password_type|cryptfs_check_passwd|delete_crypto_blk_dev|set_partition_data' \
             "$SRC_DIR/bootable/recovery/partition.cpp" "$SRC_DIR/bootable/recovery/partitionmanager.cpp" || { echo "::error::partition*.cpp still calls removed FDE API"; exit 1; }
+          test -f "$SRC_DIR/$DEVICE_PATH/recovery/root/vendor/etc/ueventd.rc" || { echo "::error::vendor/etc/ueventd.rc missing"; exit 1; }
+          test ! -e "$SRC_DIR/$DEVICE_PATH/recovery/root/system/bin/load_spl.sh" || { echo "::error::dead load_spl.sh still present"; exit 1; }
+          sh -n "$SRC_DIR/$DEVICE_PATH/recovery/root/system/bin/prepdecrypt.sh"
+          sh -n "$SRC_DIR/$DEVICE_PATH/recovery/root/vendor/bin/init.insmod.sh"
           bash -n "$SRC_DIR/$DEVICE_PATH/scripts/build_flashable_zip.sh"
           echo "All preflight auto-checks PASSED!"
 

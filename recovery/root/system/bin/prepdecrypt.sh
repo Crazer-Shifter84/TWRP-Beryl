@@ -179,20 +179,32 @@ update_default_values()
 	fi
 }
 
+set_default_prop()
+{
+	prop_key="$1"
+	prop_val="$2"
+	prop_file="/$DEFAULTPROP"
+	if [ -f "$prop_file" ] && grep -q "^${prop_key}=" "$prop_file"; then
+		sed -i "s|^${prop_key}=.*|${prop_key}=${prop_val}|" "$prop_file"
+	else
+		echo "${prop_key}=${prop_val}" >> "$prop_file"
+	fi
+}
+
 check_dynamic()
 {
 	dynamic_partitions=$(getprop ro.boot.dynamic_partitions)
 	if [ "$dynamic_partitions" = "true" ]; then
-		if [[ ! -e "/dev/block/mapper/system$suffix" && ! -e "/dev/block/mapper/vendor$suffix" ]]; then
+		if [ ! -e "/dev/block/mapper/system$suffix" ] && [ ! -e "/dev/block/mapper/vendor$suffix" ]; then
 			log_print 1 "/dev/block/mapper/system$suffix and /dev/block/mapper/vendor$suffix not Found! unset suffix"
-    		unset suffix
+			suffix=""
 		fi
 	fi
 }
 
 check_encrypt()
 {
-	if [ "$sdkver" -ge 26 ]; then
+	if [ -n "$sdkver" ] && [ "$sdkver" -ge 26 ]; then
 		sleep 1
 	fi
 	encrypt_type=$(getprop ro.crypto.type)
@@ -209,8 +221,8 @@ check_encrypt()
 check_fastboot_boot()
 {
 	is_fastboot_boot=$(getprop ro.boot.fastboot)
-	twrpfastboot=$(grep twrpfastboot /proc/cmdline)
-	skip_initramfs_present=$(grep skip_initramfs /proc/cmdline)
+	twrpfastboot=$(grep twrpfastboot /proc/cmdline 2>/dev/null || true)
+	skip_initramfs_present=$(grep skip_initramfs /proc/cmdline 2>/dev/null || true)
 	if [ -n "$is_fastboot_boot" ]; then
 		if [ "$SETPATCH_OVERRIDE" = "false" ]; then
 			SETPATCH=false
@@ -272,19 +284,24 @@ osver_orig=$(getprop ro.build.version.release_orig)
 sdkver=$(getprop ro.build.version.sdk)
 patchlevel=$(getprop ro.build.version.security_patch)
 patchlevel_orig=$(getprop ro.build.version.security_patch_orig)
+suffix=""
+setprop_bin=""
+MNT_VENDOR=false
+SETPATCH=false
+SETPATCH_OVERRIDE=false
 
 log_print 2 "Running $SCRIPTNAME script for TWRP..."
 check_encrypt
 
 log_print 2 "SDK version: $sdkver"
-if [ "$sdkver" -lt 26 ]; then
+if [ -n "$sdkver" ] && [ "$sdkver" -lt 26 ]; then
 	DEFAULTPROP=default.prop
 	log_print 2 "Legacy device found! DEFAULTPROP variable set to $DEFAULTPROP."
 else
 	DEFAULTPROP=prop.default
 	log_print 2 "DEFAULTPROP variable set to $DEFAULTPROP."
 fi
-if [ "$sdkver" -lt 29 ]; then
+if [ -n "$sdkver" ] && [ "$sdkver" -lt 29 ]; then
 	venbin="/vendor/bin"
 	venlib="/vendor/lib"
 	abi=$(getprop ro.product.cpu.abi)
@@ -325,12 +342,12 @@ if [ -e "$recpath" ]; then
 	fi
 else
 	log_print 2 "No recovery partition found."
-    if [ "$SETPATCH_OVERRIDE" = "false" ]; then
-        SETPATCH=true
-    fi
+	if [ "$SETPATCH_OVERRIDE" = "false" ]; then
+		SETPATCH=true
+	fi
 fi
 
-if [ "$sdkver" -ge 26 ]; then
+if [ -z "$sdkver" ] || [ "$sdkver" -ge 26 ]; then
 	if [ -z "$setprop_bin" ]; then
 		check_resetprop
 	fi
@@ -352,16 +369,16 @@ if [ "$sdkver" -ge 26 ]; then
 		syspath="/dev/block/mapper/system$suffix"
 		if [ ! -e "/dev/block/mapper/system$suffix" ]; then
 			log_print 2 "No system mapper found. Trying by-name..."
-    		syspath="/dev/block/bootdevice/by-name/system$suffix"
+			syspath="/dev/block/bootdevice/by-name/system$suffix"
 		fi
 
-		if [ "$sdkver" -ge 29 ]; then
+		if [ -z "$sdkver" ] || [ "$sdkver" -ge 29 ]; then
 			SAR=true
 			MNT_VENDOR=true
 			TEMPVEN=/v
 			venpath="/dev/block/mapper/vendor$suffix"
 			if [ ! -e "/dev/block/mapper/vendor$suffix" ]; then
-    			log_print 2 "No vendor mapper found. Trying by-name..."
+				log_print 2 "No vendor mapper found. Trying by-name..."
 				venpath="/dev/block/bootdevice/by-name/vendor$suffix"
 			fi
 
@@ -369,33 +386,37 @@ if [ "$sdkver" -ge 26 ]; then
 
 			if [ -f "$TEMPVEN/$BUILDPROP" ]; then
 				log_print 2 "Vendor Build.prop exists! Reading vendor properties from build.prop..."
-				vensdkver=$(grep -i -m 1 'ro.vendor.build.version.sdk=' "$TEMPVEN/$BUILDPROP"  | cut -f2 -d'=' -s)
+				vensdkver=$(grep -i -m 1 'ro.vendor.build.version.sdk=' "$TEMPVEN/$BUILDPROP" | cut -f2 -d'=' -s || true)
 				log_print 2 "Current vendor Android SDK version: $vensdkver"
-				if [ "$vensdkver" -gt 25 ]; then
+				if [ -n "$vensdkver" ] && [ "$vensdkver" -gt 25 ]; then
 					log_print 2 "Current vendor is Oreo or above. Proceed with setting vendor security patch level..."
 					venpatchlevel=$(getprop ro.vendor.build.security_patch)
 					log_print 2 "Current Vendor Security Patch Level: $venpatchlevel"
-					venpatchlevel_device=$(grep -i -m 1 'ro.vendor.build.security_patch=' "$TEMPVEN/$BUILDPROP"  | cut -f2 -d'=' -s)
-					if ! [ "$venpatchlevel" = "$venpatchlevel_device" ]; then
-						$setprop_bin "ro.vendor.build.security_patch" "$venpatchlevel_device"
-						sed -i "s/ro.vendor.build.security_patch=.*/ro.vendor.build.security_patch=""$venpatchlevel_device""/g" "/$DEFAULTPROP" ;
-						venpatchlevel_new=$(getprop ro.vendor.build.security_patch)
-						venpatchlevel_default=$(grep -i -m 1 'ro.vendor.build.security_patch=' /$DEFAULTPROP | cut -f2 -d'=' -s)
-						if [ "$venpatchlevel_device" = "$venpatchlevel_new" ]; then
-							log_print 2 "$setprop_bin successful! New Vendor Security Patch Level: $venpatchlevel_new"
+					venpatchlevel_device=$(grep -i -m 1 'ro.vendor.build.security_patch=' "$TEMPVEN/$BUILDPROP" | cut -f2 -d'=' -s || true)
+					if [ -n "$venpatchlevel_device" ]; then
+						if ! [ "$venpatchlevel" = "$venpatchlevel_device" ]; then
+							$setprop_bin "ro.vendor.build.security_patch" "$venpatchlevel_device"
+							set_default_prop "ro.vendor.build.security_patch" "$venpatchlevel_device"
+							venpatchlevel_new=$(getprop ro.vendor.build.security_patch)
+							venpatchlevel_default=$(grep -i -m 1 'ro.vendor.build.security_patch=' "/$DEFAULTPROP" | cut -f2 -d'=' -s || true)
+							if [ "$venpatchlevel_device" = "$venpatchlevel_new" ]; then
+								log_print 2 "$setprop_bin successful! New Vendor Security Patch Level: $venpatchlevel_new"
+							else
+								log_print 0 "$setprop_bin failed. Vendor Security Patch Level unchanged."
+							fi
+							if [ "$venpatchlevel_device" = "$venpatchlevel_default" ]; then
+								log_print 2 "$DEFAULTPROP update successful! ro.vendor.build.security_patch=$venpatchlevel_default"
+							else
+								log_print 0 "$DEFAULTPROP update failed. Vendor Security Patch Level unchanged."
+							fi
 						else
-							log_print 0 "$setprop_bin failed. Vendor Security Patch Level unchanged."
-						fi
-						if [ "$venpatchlevel_device" = "$venpatchlevel_default" ]; then
-							log_print 2 "$DEFAULTPROP update successful! ro.vendor.build.security_patch=$venpatchlevel_default"
-						else
-							log_print 0 "$DEFAULTPROP update failed. Vendor Security Patch Level unchanged."
+							venpatchlevel_default=$(grep -i -m 1 'ro.vendor.build.security_patch=' "/$DEFAULTPROP" | cut -f2 -d'=' -s || true)
+							if ! [ "$venpatchlevel_device" = "$venpatchlevel_default" ]; then
+								set_default_prop "ro.vendor.build.security_patch" "$venpatchlevel_device"
+							fi
 						fi
 					else
-						venpatchlevel_default=$(grep -i -m 1 'ro.vendor.build.security_patch=' /$DEFAULTPROP | cut -f2 -d'=' -s)
-						if ! [ "$venpatchlevel_device" = "$venpatchlevel_default" ]; then
-							sed -i "s/ro.vendor.build.security_patch=.*/ro.vendor.build.security_patch=""$venpatchlevel_device""/g" "/$DEFAULTPROP" ;
-						fi
+						log_print 0 "ro.vendor.build.security_patch missing from vendor build.prop; leaving unchanged."
 					fi
 				else
 					log_print 2 "Current vendor is Nougat or older. Skipping vendor security patch level setting..."
@@ -420,17 +441,17 @@ if [ "$sdkver" -ge 26 ]; then
 
 		if [ -f "$TEMPSYS/$BUILDPROP" ]; then
 			log_print 2 "Build.prop exists! Reading system properties from build.prop..."
-			sdkver=$(grep -i -m 1 'ro.build.version.sdk=' "$TEMPSYS/$BUILDPROP"  | cut -f2 -d'=' -s)
+			sdkver=$(grep -i -m 1 'ro.build.version.sdk=' "$TEMPSYS/$BUILDPROP" | cut -f2 -d'=' -s || true)
 			log_print 2 "Current system Android SDK version: $sdkver"
-			if [ "$sdkver" -gt 25 ]; then
+			if [ -n "$sdkver" ] && [ "$sdkver" -gt 25 ]; then
 				log_print 2 "Current system is Oreo or above. Proceed with setting OS Version & Security Patch Level..."
 				log_print 2 "Current OS Version: $osver"
-				osver=$(grep -i -m 1 'ro.build.version.release=' "$TEMPSYS/$BUILDPROP"  | cut -f2 -d'=' -s)
+				osver=$(grep -i -m 1 'ro.build.version.release=' "$TEMPSYS/$BUILDPROP" | cut -f2 -d'=' -s || true)
 				if [ -n "$osver" ]; then
 					$setprop_bin "ro.build.version.release" "$osver"
-					sed -i "s/ro.build.version.release=.*/ro.build.version.release=""$osver""/g" "/$DEFAULTPROP" ;
+					set_default_prop "ro.build.version.release" "$osver"
 					osver_new=$(getprop ro.build.version.release)
-					osver_default=$(grep -i -m 1 'ro.build.version.release=' /$DEFAULTPROP | cut -f2 -d'=' -s)
+					osver_default=$(grep -i -m 1 'ro.build.version.release=' "/$DEFAULTPROP" | cut -f2 -d'=' -s || true)
 					if [ "$osver" = "$osver_new" ]; then
 						log_print 2 "$setprop_bin successful! New OS Version: $osver_new"
 					else
@@ -443,12 +464,12 @@ if [ "$sdkver" -ge 26 ]; then
 					fi
 				fi
 				log_print 2 "Current Security Patch Level: $patchlevel"
-				patchlevel=$(grep -i -m 1 'ro.build.version.security_patch=' "$TEMPSYS/$BUILDPROP"  | cut -f2 -d'=' -s)
+				patchlevel=$(grep -i -m 1 'ro.build.version.security_patch=' "$TEMPSYS/$BUILDPROP" | cut -f2 -d'=' -s || true)
 				if [ -n "$patchlevel" ]; then
 					$setprop_bin "ro.build.version.security_patch" "$patchlevel"
-					sed -i "s/ro.build.version.security_patch=.*/ro.build.version.security_patch=""$patchlevel""/g" "/$DEFAULTPROP" ;
+					set_default_prop "ro.build.version.security_patch" "$patchlevel"
 					patchlevel_new=$(getprop ro.build.version.security_patch)
-					patchlevel_default=$(grep -i -m 1 'ro.build.version.security_patch=' /$DEFAULTPROP | cut -f2 -d'=' -s)
+					patchlevel_default=$(grep -i -m 1 'ro.build.version.security_patch=' "/$DEFAULTPROP" | cut -f2 -d'=' -s || true)
 					if [ "$patchlevel" = "$patchlevel_new" ]; then
 						log_print 2 "$setprop_bin successful! New Security Patch Level: $patchlevel_new"
 					else

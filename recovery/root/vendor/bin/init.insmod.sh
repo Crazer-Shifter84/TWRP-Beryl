@@ -44,7 +44,7 @@ if [ -f $cfg_file ]; then
           for modules_dir in ${modules_dir_base}/*/ ${modules_dir_base}
           do
             last_part=$(basename ${modules_dir})
-            if [ "$last_part" == "16k" ]; then
+            if [ "$last_part" = "16k" ]; then
               if [ $PAGE_SIZE -ne 16384 ]; then
                 continue
               fi
